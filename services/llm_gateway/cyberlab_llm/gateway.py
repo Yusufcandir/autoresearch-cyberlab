@@ -10,6 +10,7 @@ Rules enforced here, not in prompts:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -18,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
@@ -498,6 +500,10 @@ class LLMGateway:
     # After Gemini fails once, stay on the local model this long instead of retrying Gemini
     # on every call (circuit breaker; 0 = always try Gemini first).
     cooldown_seconds: float = 0.0
+    # Paid answers are kept on disk so a resumed step does not pay twice; the epoch (per
+    # study) changes when the PI asks for a new draft or a restart, so those are written anew.
+    cache_dir: Path | None = None
+    cache_epoch_lookup: Callable[[str], int] | None = None
     log: list[dict[str, Any]] = field(default_factory=list)
     _cooldown_until: float = field(default=0.0, repr=False)
     last_error: str = ""  # why the cloud model was last given up on (shown with the fallback)
@@ -538,6 +544,31 @@ class LLMGateway:
             if limit and used >= limit:
                 raise BudgetExceeded(f"project {project_id} used {used}/{limit} LLM tokens")
         full_system = f"TASK: {task}\n{system}"
+        cache_file = self._cache_file(
+            provider, project_id, full_system, prompt, json_mode, temperature
+        )
+        if cache_file is not None and cache_file.exists():
+            try:
+                hit = json.loads(cache_file.read_text(encoding="utf-8"))
+                result = LLMResult(
+                    hit["text"], hit["provider"], hit["model"], 0, 0, 0.0, 0.0
+                )  # already paid for: no tokens, no dollars
+                self.log.append(
+                    {
+                        "task": task,
+                        "project_id": project_id,
+                        "provider": result.provider,
+                        "model": result.model,
+                        "tokens": 0,
+                        "usd": 0.0,
+                        "seconds": 0.0,
+                        "sensitive": sensitive,
+                        "cached": True,
+                    }
+                )
+                return result
+            except (OSError, ValueError, KeyError):
+                pass  # an unreadable cache entry is simply ignored
         try:
             if self.on_status and project_id:
                 hook = self.on_status
@@ -594,6 +625,19 @@ class LLMGateway:
         _status.fn = None
         _status.deadline = None
         _status.suffix = ""
+        if cache_file is not None and result.provider == provider.name and result.usd:
+            try:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache_file.with_suffix(".tmp")
+                tmp.write_text(
+                    json.dumps(
+                        {"text": result.text, "provider": result.provider, "model": result.model}
+                    ),
+                    encoding="utf-8",
+                )
+                tmp.replace(cache_file)
+            except OSError:
+                logging.getLogger(__name__).debug("answer cache write failed", exc_info=True)
         if project_id and self.charge:
             self.charge(project_id, result.total_tokens)
         if project_id and self.charge_usd and result.usd:
@@ -611,6 +655,26 @@ class LLMGateway:
             }
         )
         return result
+
+    def _cache_file(
+        self,
+        provider: Provider,
+        project_id: str | None,
+        system: str,
+        prompt: str,
+        json_mode: bool,
+        temperature: float,
+    ) -> Path | None:
+        """Where a paid answer for exactly this request is kept (None: not cached)."""
+        if self.cache_dir is None or not project_id or not isinstance(provider, ClaudeProvider):
+            return None
+        epoch = self.cache_epoch_lookup(project_id) if self.cache_epoch_lookup else 0
+        key = json.dumps(
+            [project_id, epoch, self.claude_model(), system, prompt, json_mode, temperature],
+            sort_keys=True,
+        )
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return self.cache_dir / project_id / f"{digest}.json"
 
     def _wait_while_paused(self, project_id: str | None, task: str) -> None:
         """Pause/Stop take effect inside a long step too: a step such as writing makes many

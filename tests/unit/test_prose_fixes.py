@@ -554,3 +554,14 @@ def test_generalization_study_v2_fixes() -> None:
         },
     }
     assert "fell from about 0.92–0.92 in-domain to 0.42–0.46" in benchmark_findings_text(a)
+
+
+def test_sentence_without_words_does_not_crash_the_repeat_check() -> None:
+    """A wordless sentence ('H1.') before a long one divided by zero and stopped the writer."""
+    from cyberlab_manuscript.builder import drop_repeated_sentences
+
+    md = (
+        "## Discussion\n\nH1. The tree ensembles reached higher macro scores across most of "
+        "the evaluated network datasets in this study.\n"
+    )
+    assert "tree ensembles" in drop_repeated_sentences(md)

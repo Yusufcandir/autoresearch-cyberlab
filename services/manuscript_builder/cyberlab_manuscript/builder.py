@@ -79,7 +79,8 @@ def drop_repeated_sentences(text: str) -> str:
                     and any(len(words & w) / min(len(words), len(w)) >= 0.75 for w in seen)
                 ):
                     continue
-                seen.append(words)
+                if words:  # a sentence without words ('[1].') is never compared against
+                    seen.append(words)
                 kept.append(s)
             if kept:
                 lines.append(" ".join(kept))

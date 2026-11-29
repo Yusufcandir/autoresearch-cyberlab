@@ -69,6 +69,8 @@ class Lab:
         gateway.paused_lookup = self._paused
         gateway.on_status = self._llm_status
         gateway.model_lookup = lambda: get_setting(self.db, "claude_model")
+        gateway.cache_dir = settings.data_dir / "llm_cache"
+        gateway.cache_epoch_lookup = self._cache_epoch
         self.ctx = LabContext(
             settings=settings,
             db=self.db,
@@ -100,6 +102,19 @@ class Lab:
             if usd_limit and (p.llm_usd_used or 0.0) >= usd_limit:
                 return 1, 1  # dollar limit reached: the gateway refuses further paid calls
             return p.llm_tokens_used, int(p.spec.get("llm_token_budget", 0))
+
+    def _cache_epoch(self, project_id: str) -> int:
+        with self.db.session() as s:
+            p = s.get(Project, project_id)
+            return int((p.spec or {}).get("llm_cache_epoch", 0)) if p else 0
+
+    def _new_cache_epoch(self, s: Any, project_id: str) -> None:
+        """A new draft or a restart is written afresh, not replayed from the answer cache."""
+        p = s.get(Project, project_id)
+        if p is not None:
+            spec = dict(p.spec)
+            spec["llm_cache_epoch"] = int(spec.get("llm_cache_epoch", 0)) + 1
+            p.spec = spec
 
     def _llm_status(self, project_id: str, task: str, message: str) -> None:
         with self.db.session() as s:
@@ -434,6 +449,7 @@ class Lab:
             if p.stage == "released":
                 raise GateError("this manuscript was already released")
             audit(s, principal.username, "manuscript.redraft_requested", project_id)
+            self._new_cache_epoch(s, project_id)
         state = self.graph.get_state(self._config(project_id))
         if not state.values.get("analysis_sha256"):
             raise GateError("there are no analysed results to write about yet")
@@ -586,6 +602,7 @@ class Lab:
             p.paused = False
             p.stage, p.status_label, p.blocked_reason = "created", "Running", None
             audit(s, principal.username, "project.restarted", project_id)
+            self._new_cache_epoch(s, project_id)
         with self._project_lock(project_id):
             self.saver.delete_thread(project_id)
         return self._invoke(project_id, {"project_id": project_id})

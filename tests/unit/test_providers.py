@@ -486,3 +486,34 @@ def test_when_every_gemini_model_just_failed_the_next_call_skips_them(monkeypatc
     with pytest.raises(LLMError):
         p.generate("s", "p", json_mode=False, temperature=0)
     assert len(calls) == 4
+
+
+def test_paid_answers_are_not_paid_twice_after_a_resume(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A step stopped by the dollar limit and resumed replays the calls it already paid for;
+    a new draft (new cache epoch) is written afresh."""
+    from cyberlab_llm.gateway import ClaudeProvider, LLMGateway, LLMResult
+
+    calls: list[str] = []
+
+    class FakeClaude(ClaudeProvider):
+        def __init__(self) -> None:  # no SDK client needed
+            self.model = "claude-opus-5-5"
+
+        def generate(self, system, prompt, json_mode=False, temperature=0.2, model=None):  # type: ignore[no-untyped-def,override]
+            calls.append(prompt)
+            return LLMResult(f"answer to {prompt}", "claude", self.model, 100, 50, 1.0, 0.5)
+
+    epoch = {"p1": 0}
+    spent: list[float] = []
+    gw = LLMGateway(
+        FakeClaude(),
+        cache_dir=tmp_path,
+        cache_epoch_lookup=lambda pid: epoch[pid],
+        charge_usd=lambda pid, usd, model, table: spent.append(usd),
+    )
+    first = gw.complete("writing", "sys", "draft intro", project_id="p1")
+    again = gw.complete("writing", "sys", "draft intro", project_id="p1")
+    assert first.text == again.text and len(calls) == 1 and spent == [0.5]
+    epoch["p1"] = 1  # the PI asked for a new draft
+    gw.complete("writing", "sys", "draft intro", project_id="p1")
+    assert len(calls) == 2

@@ -363,7 +363,12 @@ def writing_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
     # Draft -> Review -> Identify problems -> Revise -> Verify, at most REFEREE_ROUNDS times;
     # the build and evidence lock below re-verify numbers and citations after the last round.
     unresolved: list[dict[str, Any]] = []
-    for _round in range(REFEREE_ROUNDS + 1):
+    rounds = REFEREE_ROUNDS
+    private = ctx.llm.private_lookup(pid) if ctx.llm.private_lookup else True
+    if getattr(ctx.llm.primary, "name", "") == "claude" and not private:
+        # each round rewrites long sections; on a paid model one round keeps the cost down
+        rounds = min(REFEREE_ROUNDS, ctx.settings.paid_writing_review_rounds)
+    for _round in range(rounds + 1):
         review = critique(ctx, pid, sections, brief)
         issues = review["issues"] + sameness_flags(sections, corpus)
         with ctx.db.session() as s:
@@ -381,7 +386,7 @@ def writing_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
             # Methodology and Results are rebuilt from the evidence afterwards
             and str(i.get("section", "")).lower() not in ("results", "methodology")
         ]
-        if not issues or _round == REFEREE_ROUNDS:
+        if not issues or _round == rounds:
             break
         sections = revise(ctx, pid, SYSTEM, sections, issues, context)
     # Final revision: the deterministic guardrail removes anything still unsupported.
@@ -417,7 +422,7 @@ def writing_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
         report.flag(
             "warning",
             "HUMAN_REVIEW_REQUIRED",
-            f"after {REFEREE_ROUNDS} revision rounds the manuscript critic still reports "
+            f"after {rounds} revision rounds the manuscript critic still reports "
             f"{len(unresolved)} major issue(s): "
             + " | ".join(f"{i.get('section')}: {i.get('problem')}" for i in unresolved[:5]),
         )

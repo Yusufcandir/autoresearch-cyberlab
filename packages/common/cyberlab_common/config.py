@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     tuning_max_rows: int = Field(default=200_000, ge=1_000)
     # literature: verified papers kept per study (journal papers usually cite 30-50)
     literature_max_papers: int = Field(default=40, ge=5, le=120)
+    # critic-and-revise rounds when a paid model (Claude) writes; free models use 3
+    paid_writing_review_rounds: int = Field(default=1, ge=0, le=3)
     llm_timeout_seconds: float = Field(default=300, gt=0)
 
     # Literature services (polite pool contact is optional and never required)
