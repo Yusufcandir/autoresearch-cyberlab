@@ -741,7 +741,6 @@ def download(
 
             from cyberlab_manuscript.figures import extract_figures
             from cyberlab_manuscript.latex import markdown_to_latex
-            from cyberlab_manuscript.layout import place_floats
 
             stem = f"manuscript-v{m.version}"
             md_files, figs = extract_figures(m.markdown)
@@ -758,7 +757,6 @@ def download(
             )
         if kind == "docx":
             from cyberlab_manuscript.docx_export import markdown_to_docx
-            from cyberlab_manuscript.layout import place_floats
 
             return Response(
                 markdown_to_docx(place_floats(m.markdown)),

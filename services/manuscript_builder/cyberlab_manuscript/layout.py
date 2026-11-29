@@ -80,7 +80,7 @@ ROMAN = [
 WIDE_FIGURE = re.compile(
     r"per model and dataset|per class|confusion matrix|trained on the row dataset", re.I
 )
-_REF_LINE = re.compile(r"^- \[([^\]]+)\] (.*?) \((\d{4})\)\. (.*?)\. (.*?)\. doi:(\S+)\s*$")
+_REF_LINE = re.compile(r"^- \[([^\]]+)\] (.*?) ?\(([^)]*)\)\. (.*)$")
 
 
 def roman(n: int) -> str:
@@ -107,6 +107,8 @@ def ieee_authors(authors: str) -> str:
         return ""
     if len(names) > 3:
         return names[0] + " et al."
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + ", and " + names[-1]
 
 
@@ -126,8 +128,22 @@ def references(markdown: str) -> dict[str, tuple[str, ...]]:
     _, sections, _ = split_sections(markdown)
     out: dict[str, tuple[str, ...]] = {}
     for line in sections.get("References", "").splitlines():
-        if m := _REF_LINE.match(line.strip()):
-            out[m.group(1)] = m.groups()[1:]
+        m = _REF_LINE.match(line.strip())
+        if not m:
+            continue
+        key, authors, year, rest = m.groups()
+        body, _, doi = rest.rpartition(". doi:")
+        if not _:
+            body, doi = rest, ""
+        title, _, venue = body.partition(". ")
+        venue = venue.rstrip(". ").strip()
+        out[key] = (
+            authors.strip(),
+            year if re.fullmatch(r"\d{4}", year or "") else "",
+            title.strip(),
+            venue,
+            "" if doi.strip() in ("", "None") else doi.strip(),
+        )
     return out
 
 
@@ -143,7 +159,9 @@ def citation_numbers(body: str, known: dict[str, tuple[str, ...]]) -> dict[str, 
 def ieee_reference(ref: tuple[str, ...]) -> tuple[str, str, str]:
     """(before the venue, venue, after the venue) so the venue can be set in italics."""
     authors, year, title, venue, doi = ref
-    return f"{ieee_authors(authors)}, “{title},” ", venue, f", {year}, doi: {doi}."
+    head = f"{ieee_authors(authors)}, " if authors else ""
+    tail = (f", {year}" if year else "") + (f", doi: {doi}" if doi else "") + "."
+    return f"{head}“{title},” ", venue, tail
 
 
 def png_width_inches(data_uri: str, dpi: int = 300) -> float | None:

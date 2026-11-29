@@ -166,3 +166,36 @@ def test_dashboard_model_switch(client: tuple[TestClient, Lab]) -> None:
     assert r.status_code == 303 and get_setting(lab.db, "claude_model") == "claude-haiku-5-5"
     assert "✓ Haiku" in c.get("/").text
     assert lab.ctx.llm.claude_model() == "claude-haiku-5-5"
+
+
+def test_every_manuscript_download_works(client: tuple[TestClient, Lab]) -> None:
+    """Markdown, LaTeX, Word, BibTeX, print/PDF and the reproducibility package all return."""
+    from sqlalchemy import select
+
+    from cyberlab_authz.rbac import Principal
+    from cyberlab_common.db import ManuscriptRecord, User
+    from cyberlab_schemas import ResearchSpec
+
+    c, lab = client
+    c.post("/login", data={"username": "prof", "password": PW})
+    with lab.db.session() as s:
+        u = s.scalars(select(User).where(User.username == "prof")).one()
+        me = Principal(u.id, u.username, u.role)
+    pid = lab.create_project(
+        me, ResearchSpec(title="Download formats study", goal="Compare models on CIC-IDS2017.")
+    )
+    md = (
+        "# T\n\n## Abstract\n\nA [@K1].\n\n## Results\n\nTable 1 lists it.\n\n"
+        "### Main results\n\n*Table 1. Main results per model.*\n\n| Model | F1 |\n|---|---|\n"
+        "| A | 0.9 |\n\n## References\n\n- [K1] Ann Lee (2020). Paper. Venue. doi:10.1/a\n"
+    )
+    with lab.db.session() as s:
+        m = ManuscriptRecord(project_id=pid, version=1, markdown=md, bibtex="", sha256="x" * 64)
+        s.add(m)
+        s.flush()
+        mid = m.id
+    for kind in ("md", "tex", "docx", "bib"):
+        r = c.get(f"/manuscripts/{mid}/download/{kind}")
+        assert r.status_code == 200, (kind, r.text[:200])
+    assert c.get(f"/manuscripts/{mid}/print").status_code == 200
+    assert c.get(f"/projects/{pid}/package").status_code == 200

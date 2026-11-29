@@ -348,7 +348,8 @@ def _efficiency_and_explanations(
         infos = [per_run[(name, sd)] for sd in m["seeds"] if (name, sd) in per_run]
         train = [float(i["train_seconds"]) for i in infos if i.get("train_seconds") is not None]
         infer = [
-            1000.0 * float(i["inference_seconds"]) / max(int(i.get("n_test") or 0), 1)
+            # ms per 1,000 rows = seconds * 1000 (ms) / (rows / 1000)
+            1e6 * float(i["inference_seconds"]) / max(int(i.get("n_test") or 0), 1)
             for i in infos
             if i.get("inference_seconds") is not None and i.get("n_test")
         ]

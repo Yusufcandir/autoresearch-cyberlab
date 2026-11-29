@@ -228,6 +228,12 @@ def method_facts(
     ]
     for name, m in analysis.get("models", {}).items():
         prose.append(f"Model '{name}' uses the '{m.get('template')}' template ({m.get('role')}).")
+    # generalization results as quotable facts ({{fact:xgboost_cross_dataset_macro_f1}})
+    for name, v in ((analysis.get("transfer") or {}).get("models") or {}).items():
+        if v.get("in_domain") is not None and v.get("cross_domain") is not None:
+            facts[f"{name}_in_domain_macro_f1"] = f"{v['in_domain']:.4f}"
+            facts[f"{name}_cross_dataset_macro_f1"] = f"{v['cross_domain']:.4f}"
+            facts[f"{name}_generalization_drop"] = f"{v['in_domain'] - v['cross_domain']:.4f}"
     return facts, prose
 
 

@@ -46,7 +46,12 @@ PRETTY = {
 _DATA_URI = re.compile(r"!\[(?P<alt>[^\]]*)\]\(data:image/png;base64,(?P<b64>[A-Za-z0-9+/=]+)\)")
 
 # Okabe-Ito: distinguishable with every common colour-vision deficiency and in greyscale print
-PALETTE = ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#882255", "#000000"]
+PALETTE = ["#0173B2", "#DE8F05", "#029E73", "#D55E00", "#CC78BC", "#CA9161", "#56B4E9", "#949494"]
+# qualitative colours for classes (muted, distinguishable)
+CLASS_COLORS = [
+    "#4878D0", "#EE854A", "#6ACC64", "#D65F5F", "#956CB4",
+    "#8C613C", "#DC7EC0", "#82C6E2", "#D5BB67", "#797979",
+]  # fmt: skip
 INK = "#222222"
 GRID = "#d9d9d9"
 COLUMN = 3.5  # inches: one column of a two-column journal page
@@ -77,6 +82,35 @@ STYLE: dict[str, Any] = {
     "legend.frameon": False,
     "savefig.dpi": 300,
 }
+
+
+def _seq_cmap() -> Any:
+    """Soft white-to-deep-teal sequential map (perceptually even, prints well in greyscale)."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    return LinearSegmentedColormap.from_list(
+        "lab_seq", ["#F7FBFC", "#D3E9EF", "#8EC1D3", "#4A93B4", "#1F6489", "#0E3B57"]
+    )
+
+
+SEQ = _seq_cmap()
+
+
+def _cell_grid(ax: Any, nrows: int, ncols: int) -> None:
+    """Thin white lines between heatmap cells, no frame, no tick marks."""
+    ax.set_xticks(np.arange(-0.5, ncols), minor=True)
+    ax.set_yticks(np.arange(-0.5, nrows), minor=True)
+    ax.grid(which="minor", color="white", lw=1.0)
+    ax.tick_params(which="both", length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+
+
+def _colorbar(fig: Any, im: Any, ax: Any, label: str, fraction: float = 0.03) -> None:
+    cb = fig.colorbar(im, ax=ax, fraction=fraction, pad=0.02)
+    cb.set_label(label, fontsize=7)
+    cb.outline.set_visible(False)
+    cb.ax.tick_params(labelsize=6.5, width=0.4, length=2)
 
 
 @contextmanager
@@ -150,31 +184,29 @@ def ci_figure(analysis: dict[str, Any]) -> str | None:
         return None
     colors = model_colors(analysis)
     with _style():
-        fig, ax = plt.subplots(figsize=(COLUMN, 0.3 * len(order) + 0.55))
-        right = 0.0
+        fig, ax = plt.subplots(figsize=(COLUMN, 0.32 * len(order) + 0.55))
+        for i in range(len(order)):
+            if i % 2 == 0:
+                ax.axhspan(i - 0.5, i + 0.5, color="#F3F6F8", zorder=0, lw=0)
+        best = _mean(models[order[0]], metric) or 0.0
+        ax.axvline(best, color="#9AA5AE", lw=0.6, ls=(0, (3, 3)), zorder=1)
         for i, n in enumerate(order):
             mean = _mean(models[n], metric) or 0.0
             ci = models[n].get(f"{metric}_ci") or {}
             lo, hi = ci.get("low"), ci.get("high")
+            right = mean
             if lo is not None and hi is not None:
-                ax.plot([lo, hi], [i, i], color=colors[n], lw=1.6, solid_capstyle="butt")
-                ax.plot([lo, lo], [i - 0.12, i + 0.12], color=colors[n], lw=0.8)
-                ax.plot([hi, hi], [i - 0.12, i + 0.12], color=colors[n], lw=0.8)
-                right = max(right, hi)
-            ax.plot(mean, i, "o", ms=4.5, color=colors[n], mec="white", mew=0.6, zorder=3)
-            ax.annotate(
-                f"{mean:.3f}",
-                (mean, i),
-                xytext=(0, 5.5),
-                textcoords="offset points",
-                ha="center",
-                fontsize=6.5,
-            )
+                ax.plot([lo, hi], [i, i], color=colors[n], lw=2.2, alpha=0.35,
+                        solid_capstyle="round", zorder=2)  # fmt: skip
+                right = hi
+            ax.plot(mean, i, "o", ms=5, color=colors[n], mec="white", mew=0.8, zorder=3)
+            ax.annotate(f"{mean:.3f}", (right, i), xytext=(4, 0), textcoords="offset points",
+                        ha="left", va="center", fontsize=6.5, color="#333333")  # fmt: skip
         ax.set_yticks(range(len(order)), [_name(n) for n in order])
-        ax.set_ylim(len(order) - 0.5, -0.7)
+        ax.set_ylim(len(order) - 0.5, -0.5)
+        xmin, xmax = ax.get_xlim()
+        ax.set_xlim(xmin, xmax + (xmax - xmin) * 0.12)
         ax.set_xlabel(f"{_name(metric)} (mean over seeds, 95% bootstrap CI)")
-        ax.grid(axis="x", color=GRID, lw=0.5)
-        ax.set_axisbelow(True)
         ax.tick_params(axis="y", length=0)
         ax.spines["left"].set_visible(False)
         return _png(fig)
@@ -202,7 +234,7 @@ def recall_figure(analysis: dict[str, Any]) -> str | None:
     with _style():
         width = min(FULL, 1.3 + 0.52 * len(classes))
         fig, ax = plt.subplots(figsize=(width, 0.3 * len(order) + 1.0))
-        cmap = plt.get_cmap("Blues")
+        cmap = SEQ
         im = ax.imshow(mat, cmap=cmap, vmin=0, vmax=1, aspect="auto")
         for i in range(mat.shape[0]):
             for j in range(mat.shape[1]):
@@ -225,13 +257,8 @@ def recall_figure(analysis: dict[str, Any]) -> str | None:
             fontsize=6.5,
         )
         ax.set_yticks(range(len(order)), [_name(n) for n in order])
-        ax.tick_params(length=0)
-        for s in ax.spines.values():
-            s.set_visible(False)
-        cb = fig.colorbar(im, ax=ax, fraction=0.025, pad=0.015)
-        cb.set_label("recall", fontsize=7)
-        cb.outline.set_linewidth(0.4)
-        cb.ax.tick_params(labelsize=6.5, width=0.4)
+        _cell_grid(ax, len(order), len(classes))
+        _colorbar(fig, im, ax, "recall", 0.025)
         return _png(fig)
 
 
@@ -252,7 +279,7 @@ def importance_figure(analysis: dict[str, Any]) -> str | None:
     mat = np.array([[float(imps[n].get(f, 0.0)) for n in order] for f in feats])
     with _style():
         fig, ax = plt.subplots(figsize=(COLUMN, 0.24 * len(feats) + 1.1))
-        cmap = plt.get_cmap("Blues")
+        cmap = SEQ
         top = max(float(mat.max()), 1e-6)
         im = ax.imshow(np.clip(mat, 0, None), cmap=cmap, vmin=0, vmax=top, aspect="auto")
         for i in range(mat.shape[0]):
@@ -269,13 +296,8 @@ def importance_figure(analysis: dict[str, Any]) -> str | None:
         ax.set_xticks(range(len(order)), [_name(n) for n in order], rotation=30, ha="right",
                       rotation_mode="anchor")  # fmt: skip
         ax.set_yticks(range(len(feats)), feats, fontsize=6.5)
-        ax.tick_params(length=0)
-        for s in ax.spines.values():
-            s.set_visible(False)
-        cb = fig.colorbar(im, ax=ax, fraction=0.05, pad=0.03)
-        cb.set_label(f"drop in {_name(metric)}", fontsize=7)
-        cb.outline.set_linewidth(0.4)
-        cb.ax.tick_params(labelsize=6.5, width=0.4)
+        _cell_grid(ax, len(feats), len(order))
+        _colorbar(fig, im, ax, f"drop in {_name(metric)}", 0.05)
         return _png(fig)
 
 
@@ -295,23 +317,26 @@ def shap_figure(analysis: dict[str, Any]) -> str | None:
         if per:
             # per-class values are kept for each class's own top features; others count as 0
             left = np.zeros(len(feats))
-            for k, (cls, vals) in enumerate(per.items()):
+            # the four classes these features drive most get a colour; the rest are grey
+            total = {c: sum(float(v.get(f, 0.0)) for f in feats) for c, v in per.items()}
+            shown = sorted((c for c in total if total[c] > 0), key=lambda c: -total[c])[:4]
+            for k, cls in enumerate(shown):
+                vals = per[cls]
                 widths = np.array([float(vals.get(f, 0.0)) for f in feats])
-                if widths.sum() == 0:
-                    continue
-                ax.barh(feats, widths, left=left, color=PALETTE[k % len(PALETTE)], label=cls,
-                        height=0.7)  # fmt: skip
+                ax.barh(feats, widths, left=left, color=CLASS_COLORS[k % len(CLASS_COLORS)],
+                        label=cls, height=0.68, edgecolor="white", linewidth=0.4)  # fmt: skip
                 left += widths
             rest = np.array([float(overall[f]) for f in feats]) - left
-            ax.barh(feats, np.clip(rest, 0, None), left=left, color="#cccccc", height=0.7,
-                    label="smaller contributions")  # fmt: skip
-            ax.legend(fontsize=6, frameon=False, loc="lower right", ncol=1)
+            ax.barh(feats, np.clip(rest, 0, None), left=left, color="#E3E6E8", height=0.68,
+                    label="other classes", edgecolor="white", linewidth=0.4)  # fmt: skip
+            ax.legend(fontsize=6, frameon=False, loc="lower right", ncol=1, handlelength=1)
         else:
-            ax.barh(feats, [float(overall[f]) for f in feats], color=PALETTE[0], height=0.7)
+            ax.barh(feats, [float(overall[f]) for f in feats], color=PALETTE[0], height=0.68)
         ax.set_xlabel(f"mean |SHAP value| of {_name(lead)} (summed over classes)")
         ax.grid(axis="x", color=GRID, lw=0.5)
         ax.set_axisbelow(True)
         ax.tick_params(axis="y", length=0, labelsize=6.5)
+        ax.spines["left"].set_visible(False)
         return _png(fig)
 
 
@@ -333,7 +358,7 @@ def confusion_figure(analysis: dict[str, Any], model: str) -> str | None:
     with _style():
         side = min(FULL * 0.62, 1.4 + 0.33 * len(labels))
         fig, ax = plt.subplots(figsize=(side + 0.5, side))
-        cmap = plt.get_cmap("Blues")
+        cmap = SEQ
         im = ax.imshow(norm, cmap=cmap, vmin=0, vmax=1)
         for i in range(norm.shape[0]):
             for j in range(norm.shape[1]):
@@ -351,13 +376,9 @@ def confusion_figure(analysis: dict[str, Any], model: str) -> str | None:
         ax.set_yticks(range(len(labels)), labels)
         ax.set_xlabel("Predicted class")
         ax.set_ylabel("True class")
-        ax.tick_params(length=0, labelsize=6.5)
-        for s in ax.spines.values():
-            s.set_visible(False)
-        cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03)
-        cb.set_label("share of the true class", fontsize=7)
-        cb.outline.set_linewidth(0.4)
-        cb.ax.tick_params(labelsize=6.5, width=0.4)
+        ax.tick_params(labelsize=6.5)
+        _cell_grid(ax, len(labels), len(labels))
+        _colorbar(fig, im, ax, "share of the true class", 0.046)
         return _png(fig)
 
 
@@ -387,7 +408,9 @@ def benchmark_heatmap(analysis: dict[str, Any]) -> str | None:
     k = len(models)
     with _style():
         fig, ax = plt.subplots(figsize=(FULL * 0.8, 0.3 * k + 1.0))
-        cmap = plt.get_cmap("Blues_r", k + 2)
+        from matplotlib.colors import ListedColormap
+
+        cmap = ListedColormap(SEQ(np.linspace(0.95, 0.12, k + 2)))
         ax.imshow(rank, cmap=cmap, vmin=0.5, vmax=k + 2.5, aspect="auto")
         for i in range(k):
             for j in range(len(datasets)):
@@ -420,58 +443,85 @@ def benchmark_heatmap(analysis: dict[str, Any]) -> str | None:
 
 
 def transfer_figure(analysis: dict[str, Any]) -> str | None:
-    """One small matrix per model: rows = training dataset, columns = test dataset, cells =
-    attack-vs-BENIGN macro-F1 (mean over seeds); the diagonal is in-domain."""
+    """(a) For each model, in-domain macro-F1 and the mean over all cross-dataset pairs (dots
+    joined by a line: the drop), with the range of the cross-dataset pairs; (b) the full
+    train-on / test-on matrix of the model that generalizes best."""
     t = analysis.get("transfer") or {}
-    models = [n for n, v in (t.get("models") or {}).items() if v.get("matrix")]
+    tm = t.get("models") or {}
+    models = [n for n, v in tm.items() if v.get("matrix") and v.get("cross_domain") is not None]
     datasets = list(t.get("datasets") or [])
     if not models or len(datasets) < 2:
         return None
-    models.sort(key=lambda n: -(t["models"][n].get("cross_domain") or 0.0))
+    models.sort(key=lambda n: -(tm[n].get("cross_domain") or 0.0))
+    colors = model_colors(analysis)
     short = [_dataset_name(d).replace("-v2", "").replace("NF-", "") for d in datasets]
     k = len(datasets)
-    ncols = min(len(models), 3)
-    nrows = -(-len(models) // ncols)
-    cmap = plt.get_cmap("Blues")
+
+    def cell(m: str, src: str, tgt: str) -> float:
+        c = ((tm[m]["matrix"].get(src) or {}).get(tgt) or {}).get("macro_f1") or {}
+        return float(c["mean"]) if "mean" in c else float("nan")
+
     with _style():
-        fig, axes = plt.subplots(
-            nrows, ncols, figsize=(FULL, (0.36 * k + 0.9) * nrows), squeeze=False
-        )
-        for ax in axes.flat[len(models) :]:
-            ax.axis("off")
-        for ax, m in zip(axes.flat, models, strict=False):
-            mat = np.full((k, k), np.nan)
-            for i, src in enumerate(datasets):
-                for j, tgt in enumerate(datasets):
-                    cell = ((t["models"][m]["matrix"].get(src) or {}).get(tgt) or {}).get(
-                        "macro_f1"
-                    ) or {}
-                    if "mean" in cell:
-                        mat[i, j] = cell["mean"]
-            ax.imshow(mat, cmap=cmap, vmin=0, vmax=1)
-            for i in range(k):
-                for j in range(k):
-                    if not np.isnan(mat[i, j]):
-                        ax.text(
-                            j,
-                            i,
-                            f"{mat[i, j]:.2f}",
-                            ha="center",
-                            va="center",
-                            fontsize=6.5,
+        fig, (ax, bx) = plt.subplots(
+            1, 2, figsize=(FULL, max(2.1, 0.34 * len(models) + 1.0)),
+            gridspec_kw={"width_ratios": [1.25, 1]},
+        )  # fmt: skip
+        for i, m in enumerate(models):
+            ind, cross = tm[m]["in_domain"], tm[m]["cross_domain"]
+            pairs = [cell(m, a, b) for a in datasets for b in datasets if a != b]
+            pairs = [x for x in pairs if not np.isnan(x)]
+            if pairs:
+                ax.plot([min(pairs), max(pairs)], [i, i], color=colors.get(m, INK), lw=5,
+                        alpha=0.12, solid_capstyle="round")  # fmt: skip
+            ax.plot([cross, ind], [i, i], color="#B8C2CA", lw=1.2, zorder=1)
+            ax.plot(ind, i, "o", ms=5.5, color=colors.get(m, INK), zorder=3)
+            ax.plot(cross, i, "o", ms=5.5, mfc="white", mec=colors.get(m, INK), mew=1.3,
+                    zorder=3)  # fmt: skip
+            ax.annotate(f"{ind:.2f}", (ind, i), xytext=(0, 6), textcoords="offset points",
+                        ha="center", fontsize=6)  # fmt: skip
+            ax.annotate(f"{cross:.2f}", (cross, i), xytext=(0, 6), textcoords="offset points",
+                        ha="center", fontsize=6)  # fmt: skip
+        ax.set_yticks(range(len(models)), [_name(m) for m in models])
+        ax.set_ylim(len(models) - 0.4, -0.8)
+        ax.set_xlim(0, 1.02)
+        ax.set_xlabel("macro-F1 (attack vs BENIGN)")
+        ax.grid(axis="x", color=GRID, lw=0.5)
+        ax.set_axisbelow(True)
+        ax.tick_params(axis="y", length=0)
+        ax.spines["left"].set_visible(False)
+        from matplotlib.lines import Line2D
+
+        ax.legend(
+            handles=[
+                Line2D([], [], marker="o", ls="", color="#555555", ms=5, label="in-domain"),
+                Line2D([], [], marker="o", ls="", mfc="white", mec="#555555", mew=1.2, ms=5,
+                       label="cross-dataset (mean)"),
+                Line2D([], [], color="#555555", lw=5, alpha=0.15, label="range of pairs"),
+            ],  # fmt: skip
+            loc="lower left", fontsize=6, frameon=False, ncol=3,
+            bbox_to_anchor=(0, 1.0), handlelength=1.2,
+        )  # fmt: skip
+        ax.set_title("(a) in-domain vs. cross-dataset", fontsize=7.5, loc="left", pad=16)
+
+        best = models[0]
+        mat = np.array([[cell(best, a, b) for b in datasets] for a in datasets])
+        im = bx.imshow(mat, cmap=SEQ, vmin=0, vmax=1)
+        for i in range(k):
+            for j in range(k):
+                if not np.isnan(mat[i, j]):
+                    bx.text(j, i, f"{mat[i, j]:.2f}", ha="center", va="center", fontsize=6.5,
                             fontweight="bold" if i == j else "normal",
-                            color=_text_on(cmap(mat[i, j])),
-                        )
-            ax.set_title(_name(m), fontsize=8)
-            ax.set_xticks(range(k), short, rotation=35, ha="right", rotation_mode="anchor",
-                          fontsize=6)  # fmt: skip
-            ax.set_yticks(range(k), short, fontsize=6)
-            ax.tick_params(length=0)
-            for s in ax.spines.values():
-                s.set_visible(False)
-        fig.supxlabel("tested on", fontsize=7)
-        fig.supylabel("trained on", fontsize=7)
-        fig.tight_layout()
+                            color=_text_on(SEQ(mat[i, j])))  # fmt: skip
+        bx.set_xticks(range(k), short, rotation=30, ha="right", rotation_mode="anchor",
+                      fontsize=6.5)  # fmt: skip
+        bx.set_yticks(range(k), short, fontsize=6.5)
+        bx.set_xlabel("tested on", fontsize=7)
+        bx.set_ylabel("trained on", fontsize=7)
+        _cell_grid(bx, k, k)
+        bx.set_title(f"(b) {_name(best)}: trained on row, tested on column", fontsize=7.5,
+                     loc="left")  # fmt: skip
+        _colorbar(fig, im, bx, "macro-F1", 0.046)
+        fig.tight_layout(w_pad=2.0)
         return _png(fig)
 
 
@@ -610,9 +660,10 @@ def figures_markdown(analysis: dict[str, Any], best: str | None) -> str:
     xfer: list[tuple[Callable[[], str | None], str]] = [
         (
             lambda: transfer_figure(analysis),
-            "Generalization of each model, trained on the row dataset and tested on the column "
-            "dataset (attack versus BENIGN, macro-F1, mean over seeds); the diagonal (bold) is "
-            "in-domain.",
+            "Generalization across datasets (attack versus BENIGN, macro-F1, mean over seeds): "
+            "(a) each model's in-domain score (filled) and mean cross-dataset score (open), with "
+            "the range over all train/test pairs; (b) the model that generalizes best, trained on "
+            "the row dataset and tested on the column dataset (bold diagonal = in-domain).",
         )
     ]
     order = single[:2] + explain + (bench[::-1] if n_ds > 1 else []) + xfer + single[2:]

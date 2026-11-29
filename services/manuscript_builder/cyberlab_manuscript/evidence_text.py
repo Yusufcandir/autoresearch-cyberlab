@@ -220,6 +220,19 @@ def benchmark_findings_text(analysis: dict[str, Any]) -> str:
             )
     if parts:
         out.append("Repeated on every dataset, " + "; ".join(parts) + ".")
+    t = {
+        n: v
+        for n, v in ((analysis.get("transfer") or {}).get("models") or {}).items()
+        if v.get("in_domain") is not None and v.get("cross_domain") is not None
+    }
+    if t:
+        ins = [v["in_domain"] for v in t.values()]
+        cross = [v["cross_domain"] for v in t.values()]
+        out.append(
+            "Trained on one dataset and tested on another (attack versus BENIGN), the models' "
+            f"mean macro-F1 fell from about {min(ins):.2f}–{max(ins):.2f} in-domain to "
+            f"{min(cross):.2f}–{max(cross):.2f} across datasets."
+        )
     return " ".join(out)
 
 
@@ -413,7 +426,11 @@ def efficiency_text(analysis: dict[str, Any]) -> str:
         return ""
     fast = min(eff, key=lambda n: eff[n]["train_seconds"])
     slow = max(eff, key=lambda n: eff[n]["train_seconds"])
-    inf = [e["inference_ms_per_1000"] for e in eff.values() if e.get("inference_ms_per_1000")]
+    inf = [
+        e["inference_ms_per_1000"]
+        for e in eff.values()
+        if e.get("inference_ms_per_1000") is not None
+    ]
     out = (
         "{{ref:table_efficiency}} gives the time of the final training run (excluding the "
         f"settings search) and the inference latency. {_cap(pretty(fast))} trained fastest "
@@ -421,8 +438,12 @@ def efficiency_text(analysis: dict[str, Any]) -> str:
         f"({eff[slow]['train_seconds']:.1f} s)"
     )
     if inf:
-        out += f"; inference took {min(inf):.2f} to {max(inf):.2f} ms per 1,000 test rows"
+        out += f"; inference took {_ms(min(inf))} to {_ms(max(inf))} ms per 1,000 test rows"
     return out + "."
+
+
+def _ms(v: float) -> str:
+    return "< 0.1" if v < 0.1 else f"{v:.1f}" if v < 100 else f"{v:,.0f}"
 
 
 def ablation_text(analysis: dict[str, Any]) -> str:
@@ -626,8 +647,8 @@ def transfer_text(analysis: dict[str, Any]) -> str:
         "Averaged over all pairs of different datasets, "
         + _and(
             [
-                f"{pretty(n)} reached {models[n]['cross_domain']:.4f} (in-domain "
-                f"{models[n]['in_domain']:.4f})"
+                f"{pretty(n)} reached a cross-dataset macro-F1 of "
+                f"{models[n]['cross_domain']:.4f} (in-domain macro-F1 {models[n]['in_domain']:.4f})"
                 for n in order
             ]
         )

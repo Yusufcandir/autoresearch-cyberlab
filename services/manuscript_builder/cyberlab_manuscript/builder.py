@@ -746,6 +746,10 @@ def results_table(analysis: dict[str, Any]) -> str:
     return "\n".join(rows)
 
 
+def _ms(v: float) -> str:
+    return "< 0.1" if v < 0.1 else f"{v:.1f}" if v < 100 else f"{v:,.0f}"
+
+
 def efficiency_table(analysis: dict[str, Any]) -> str:
     models = analysis.get("models", {})
     rows = [(n, m["efficiency"]) for n, m in models.items() if m.get("efficiency")]
@@ -761,7 +765,7 @@ def efficiency_table(analysis: dict[str, Any]) -> str:
         inf = e.get("inference_ms_per_1000")
         lines.append(
             f"| {model_label(n)} | {_bold_if(t, e['train_seconds'] == fastest)} | "
-            f"{f'{inf:.2f}' if inf is not None else 'n/a'} | {'GPU' if e.get('used_gpu') else 'CPU'} |"
+            f"{_ms(inf) if inf is not None else 'n/a'} | {'GPU' if e.get('used_gpu') else 'CPU'} |"
         )
     return "\n".join(lines)
 

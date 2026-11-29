@@ -677,7 +677,7 @@ def run_experiment(
         "n_train": len(x_train),
         "n_test": len(x_test),
         "train_seconds": round(train_s, 3),
-        "inference_seconds": round(infer_s, 3),
+        "inference_seconds": round(infer_s, 6),
         "used_gpu": manifest.use_gpu,
         "environment": {
             "python": platform.python_version(),

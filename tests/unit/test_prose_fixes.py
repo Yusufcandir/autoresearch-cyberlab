@@ -522,3 +522,35 @@ def test_floats_follow_their_paragraph_and_journal_page() -> None:
     page = journal_page(md, 3)
     assert "TABLE I</span>" in page and "<b>Fig. 1.</b>" in page and "Table I lists" in page
     assert '<li id="ref-K2"><span class="n">[1]</span> C. Dee' in page  # body citation order
+
+
+def test_generalization_study_v2_fixes() -> None:
+    from cyberlab_manuscript.evidence_text import benchmark_findings_text, efficiency_text
+    from cyberlab_manuscript.layout import ieee_reference, references
+
+    md = (
+        "## References\n\n- [Fu2023x] Yan Fu, Ann Lee (None). DLNID model. . doi:None\n"
+        "- [Ab2024y] Sam AboulEla, Rana Kashef (2024). MM-NIDS. Sensors. doi:10.1/b\n"
+    )
+    refs = references(md)
+    assert set(refs) == {"Fu2023x", "Ab2024y"}  # a missing year no longer drops the paper
+    before, venue, after = ieee_reference(refs["Ab2024y"])
+    assert before.startswith("S. AboulEla and R. Kashef, ") and after == ", 2024, doi: 10.1/b."
+    eff = {
+        "models": {
+            "rf": {"efficiency": {"train_seconds": 4.4, "inference_ms_per_1000": 10.3}},
+            "xgb": {"efficiency": {"train_seconds": 4.7, "inference_ms_per_1000": 0.0}},
+        }
+    }
+    assert "< 0.1 to 10.3 ms per 1,000 test rows" in efficiency_text(eff)
+    a = {
+        "models": {},
+        "benchmark": {"datasets": ["x", "y"], "per_dataset": {}, "ranking": {}},
+        "transfer": {
+            "models": {
+                "xgboost": {"in_domain": 0.9231, "cross_domain": 0.4560},
+                "lightgbm": {"in_domain": 0.9222, "cross_domain": 0.4174},
+            }
+        },
+    }
+    assert "fell from about 0.92–0.92 in-domain to 0.42–0.46" in benchmark_findings_text(a)
