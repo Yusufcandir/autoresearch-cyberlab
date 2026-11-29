@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     llm_token_budget: int = Field(default=0, ge=0)
     anthropic_api_key: SecretStr | None = None
     claude_model: str = "claude-opus-5-5"
-    claude_effort: str = Field(default="high", pattern="^(low|medium|high|xhigh|max)$")
+    # thinking depth; thinking is billed as output, and writing prose does not need "high"
+    claude_effort: str = Field(default="medium", pattern="^(low|medium|high|xhigh|max)$")
     # Per-study LLM spending limit in US dollars (0 = no limit); warnings at 50/80/100%.
     llm_usd_budget: float = Field(default=10.0, ge=0)
     gemini_api_key: SecretStr | None = None

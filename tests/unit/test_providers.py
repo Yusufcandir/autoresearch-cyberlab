@@ -517,3 +517,33 @@ def test_paid_answers_are_not_paid_twice_after_a_resume(tmp_path) -> None:  # ty
     epoch["p1"] = 1  # the PI asked for a new draft
     gw.complete("writing", "sys", "draft intro", project_id="p1")
     assert len(calls) == 2
+
+
+def test_dollar_limit_blocks_paid_calls_only() -> None:
+    import pytest
+
+    from cyberlab_llm import BudgetExceeded
+    from cyberlab_llm.gateway import ClaudeProvider, FakeProvider, LLMGateway, LLMResult
+
+    class FakeClaude(ClaudeProvider):
+        def __init__(self) -> None:
+            self.model = "claude-opus-5-5"
+
+        def generate(self, system, prompt, json_mode=False, temperature=0.2, model=None):  # type: ignore[no-untyped-def,override]
+            return LLMResult("x", "claude", self.model, 1, 1, 0.1, 0.01)
+
+    paid = LLMGateway(FakeClaude(), usd_exhausted_lookup=lambda _p: True)
+    with pytest.raises(BudgetExceeded):
+        paid.complete("writing", "s", "p", project_id="p1")
+    free = LLMGateway(FakeProvider(), usd_exhausted_lookup=lambda _p: True)
+    assert free.complete("writing", "s", "p", project_id="p1").text
+    # with a local model configured, a reached dollar limit switches to it instead of stopping
+    both = LLMGateway(FakeClaude(), FakeProvider(), usd_exhausted_lookup=lambda _p: True)
+    assert both.complete("writing", "s", "p", project_id="p1").provider != "claude"
+
+
+def test_dated_model_ids_use_their_own_price() -> None:
+    from cyberlab_llm.gateway import claude_cost_usd
+
+    sonnet = claude_cost_usd("claude-sonnet-5-5-20261001", 1_000_000, 0)
+    assert sonnet == claude_cost_usd("claude-sonnet-5-5", 1_000_000, 0) == 2.0

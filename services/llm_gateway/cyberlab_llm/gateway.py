@@ -283,7 +283,9 @@ def claude_cost_usd(
     model: str, inp: int, out: int, cache_read: int = 0, cache_write: int = 0
 ) -> float:
     """Spend estimate for one request. Cache writes are billed at 1.25x input."""
-    pin, pout, pread = CLAUDE_PRICES.get(model, CLAUDE_PRICES["claude-opus-5-5"])
+    # the API may report a dated id ('claude-sonnet-5-5-20261001'): match on the prefix
+    key = next((k for k in CLAUDE_PRICES if model == k or model.startswith(k + "-")), None)
+    pin, pout, pread = CLAUDE_PRICES[key or "claude-opus-5-5"]
     return (inp * pin + cache_write * pin * 1.25 + cache_read * pread + out * pout) / 1e6
 
 
@@ -483,6 +485,8 @@ class LLMGateway:
     primary: Provider
     local: Provider | None = None
     budget_lookup: Callable[[str], tuple[int, int]] | None = None  # project -> (used, limit)
+    # project -> True when the study's dollar limit is reached (paid calls only)
+    usd_exhausted_lookup: Callable[[str], bool] | None = None
     charge: Callable[[str, int], None] | None = None
     # (project_id, usd, model, price_table_version) for the money ledger (spec 14.3)
     charge_usd: Callable[[str, float, str, str], None] | None = None
@@ -543,6 +547,26 @@ class LLMGateway:
             used, limit = self.budget_lookup(project_id)
             if limit and used >= limit:
                 raise BudgetExceeded(f"project {project_id} used {used}/{limit} LLM tokens")
+        if (
+            project_id
+            and self.usd_exhausted_lookup
+            and isinstance(provider, ClaudeProvider)
+            and self.usd_exhausted_lookup(project_id)
+        ):
+            if self.local is not None:
+                # the dollar limit is reached: the rest is written by the free local model
+                if self.on_status:
+                    self.on_status(
+                        project_id,
+                        task,
+                        f"Dollar limit reached; continuing with the local model {self.local.model}",
+                    )
+                provider = self.local
+            else:
+                raise BudgetExceeded(
+                    f"project {project_id} reached its dollar limit; raise the limit on the "
+                    "Manuscript tab or switch to the local model"
+                )
         full_system = f"TASK: {task}\n{system}"
         cache_file = self._cache_file(
             provider, project_id, full_system, prompt, json_mode, temperature

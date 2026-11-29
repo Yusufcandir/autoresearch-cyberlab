@@ -173,6 +173,17 @@ def trim_citation_dumps(text: str) -> str:
     return re.sub(r"\[(@[^\]\n]+)\]", trim, text)
 
 
+def _safe(fn: Any, text: str) -> str:
+    try:
+        out = fn(text)
+        return out if isinstance(out, str) else text
+    except Exception:  # noqa: BLE001 - polish is optional; the draft is kept as it is
+        import logging
+
+        logging.getLogger(__name__).exception("text polish %s failed", getattr(fn, "__name__", fn))
+        return text
+
+
 def strip_internal_ids(text: str) -> str:
     text = INTERNAL_ID.sub("", text)
     # the writer often names the hypothesis before its placeholder: 'H1 {{hyp:H1}}'
@@ -190,10 +201,15 @@ def strip_internal_ids(text: str) -> str:
         text = head + nl + re.sub(r"(?m)^#[ \t]+[^\n]*\n", "", rest)
     # '**Tree Ensembles and Boosting:**' on its own line reads as a slide, not a paper
     text = re.sub(r"(?m)^\*\*[^*\n]{2,80}:?\*\*:?[ \t]*\n", "", text)
-    text = drop_repeated_sentences(text)
-    text = trim_citation_dumps(text)
-    text = drop_meta_sentences(text)
-    text = fix_dangling_openings(text)
+    # optional polish: a bug in one of these must never throw away a (paid) draft, so each
+    # one falls back to the unchanged text and records the error instead
+    for polish in (
+        drop_repeated_sentences,
+        trim_citation_dumps,
+        drop_meta_sentences,
+        fix_dangling_openings,
+    ):
+        text = _safe(polish, text)
     text = re.sub(
         r"(?m)^((?:The|This|Our) (?:study|analysis|paper|work|evaluation)) also\b ", r"\1 ", text
     )
@@ -238,7 +254,7 @@ def link_author_year(markdown: str, citations: dict[str, dict[str, Any]]) -> str
         repl,
         body,
     )
-    return drop_unverified_author_year(body) + sep + refs
+    return _safe(drop_unverified_author_year, body) + sep + refs
 
 
 # 'Smith et al. (2021) evaluated ...' that matches no verified reference is a citation the

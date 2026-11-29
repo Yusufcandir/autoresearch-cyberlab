@@ -64,6 +64,7 @@ class Lab:
         store = ArtifactStore(settings.artifact_root)
         gateway = llm or build_gateway(settings)
         gateway.budget_lookup, gateway.charge = self._budget, self._charge
+        gateway.usd_exhausted_lookup = self._usd_exhausted
         gateway.charge_usd = self._charge_usd
         gateway.private_lookup = self._private
         gateway.paused_lookup = self._paused
@@ -98,10 +99,16 @@ class Lab:
             p = s.get(Project, project_id)
             if p is None:
                 return 0, 0
-            usd_limit = float(p.spec.get("llm_usd_budget", self.settings.llm_usd_budget) or 0)
-            if usd_limit and (p.llm_usd_used or 0.0) >= usd_limit:
-                return 1, 1  # dollar limit reached: the gateway refuses further paid calls
             return p.llm_tokens_used, int(p.spec.get("llm_token_budget", 0))
+
+    def _usd_exhausted(self, project_id: str) -> bool:
+        """The study's dollar limit is reached: paid calls stop, the free local model does not."""
+        with self.db.session() as s:
+            p = s.get(Project, project_id)
+            if p is None:
+                return False
+            usd_limit = float(p.spec.get("llm_usd_budget", self.settings.llm_usd_budget) or 0)
+            return bool(usd_limit and (p.llm_usd_used or 0.0) >= usd_limit)
 
     def _cache_epoch(self, project_id: str) -> int:
         with self.db.session() as s:

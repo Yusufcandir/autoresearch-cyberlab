@@ -533,7 +533,8 @@ def test_writing_settings_can_be_changed_on_an_existing_study(lab: Lab) -> None:
         assert p is not None
         assert p.spec["data_may_leave_host"] is True and p.spec["llm_usd_budget"] == 3.0
         p.llm_usd_used = 3.0
-    assert lab._budget(pid) == (1, 1)  # the dollar limit stops paid calls
+    assert lab._usd_exhausted(pid)  # the dollar limit stops paid calls
+    assert lab._budget(pid)[1] != 1  # ... but not the free local model
     with pytest.raises(Exception):  # noqa: B017 - only the PI may change it
         lab.set_writing(researcher, pid, False, 50.0)
 
