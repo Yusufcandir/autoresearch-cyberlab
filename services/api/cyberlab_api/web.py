@@ -655,6 +655,7 @@ def writing_post(
     request: Request,
     cloud: str = Form("no"),
     usd: float = Form(),
+    only: str = Form("no"),
     csrf: str = Form(),
     me: Principal | None = Depends(web_user),
     lab: Lab = Depends(lab_dep),
@@ -662,7 +663,7 @@ def writing_post(
     if me is None:
         return _login_redirect()
     check_csrf(request, csrf, lab)
-    lab.set_writing(me, pid, cloud == "yes", usd)
+    lab.set_writing(me, pid, cloud == "yes", usd, only == "yes")
     return RedirectResponse(f"/projects/{pid}#manuscript", status_code=303)
 
 

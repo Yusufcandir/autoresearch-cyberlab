@@ -8,15 +8,19 @@ from cyberlab_llm.gateway import (
     LLMGateway,
     LLMResult,
     OllamaProvider,
+    PaidModelHeld,
+    StoppedByUser,
     build_gateway,
 )
 
 __all__ = [
     "BudgetExceeded",
+    "StoppedByUser",
     "FakeProvider",
     "GeminiProvider",
     "LLMError",
     "LLMGateway",
+    "PaidModelHeld",
     "LLMResult",
     "OllamaProvider",
     "build_gateway",

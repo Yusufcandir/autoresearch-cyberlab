@@ -29,7 +29,7 @@ from cyberlab_common.db import (
 from cyberlab_evidence import ArtifactStore
 from cyberlab_exec import Broker
 from cyberlab_literature import ScholarlyClient
-from cyberlab_llm import LLMGateway, build_gateway
+from cyberlab_llm import LLMGateway, StoppedByUser, build_gateway
 from cyberlab_orchestrator.context import LabContext
 from cyberlab_orchestrator.graph import build_graph
 from cyberlab_schemas import ApprovalGate, ResearchSpec
@@ -65,6 +65,8 @@ class Lab:
         gateway = llm or build_gateway(settings)
         gateway.budget_lookup, gateway.charge = self._budget, self._charge
         gateway.usd_exhausted_lookup = self._usd_exhausted
+        gateway.usd_remaining_lookup = self._usd_remaining
+        gateway.fallback_allowed_lookup = self._fallback_allowed
         gateway.charge_usd = self._charge_usd
         gateway.private_lookup = self._private
         gateway.paused_lookup = self._paused
@@ -100,6 +102,19 @@ class Lab:
             if p is None:
                 return 0, 0
             return p.llm_tokens_used, int(p.spec.get("llm_token_budget", 0))
+
+    def _fallback_allowed(self, project_id: str) -> bool:
+        with self.db.session() as s:
+            p = s.get(Project, project_id)
+            return not bool(p and (p.spec or {}).get("claude_only"))
+
+    def _usd_remaining(self, project_id: str) -> float | None:
+        with self.db.session() as s:
+            p = s.get(Project, project_id)
+            if p is None:
+                return None
+            usd_limit = float(p.spec.get("llm_usd_budget", self.settings.llm_usd_budget) or 0)
+            return usd_limit - (p.llm_usd_used or 0.0) if usd_limit else None
 
     def _usd_exhausted(self, project_id: str) -> bool:
         """The study's dollar limit is reached: paid calls stop, the free local model does not."""
@@ -188,6 +203,10 @@ class Lab:
         with self._project_lock(project_id):
             try:
                 self.graph.invoke(payload, self._config(project_id))
+            except StoppedByUser:
+                # Pause/Stop cut a paid answer short: the study stays paused/stopped (not an
+                # error); Resume re-runs the step and replays the already-paid answers free
+                return self.status(project_id)
             except Exception as exc:
                 self.ctx.set_stage(
                     project_id, "error", "Blocked", f"{type(exc).__name__}: {exc}"[:2000]
@@ -492,7 +511,12 @@ class Lab:
             return int(spec["llm_token_budget"])
 
     def set_writing(
-        self, principal: Principal, project_id: str, allow_cloud: bool, usd_budget: float
+        self,
+        principal: Principal,
+        project_id: str,
+        allow_cloud: bool,
+        usd_budget: float,
+        claude_only: bool = False,
     ) -> None:
         """PI sets, for an existing study, whether the paid cloud model may write (public data
         only; otherwise every call stays on the local model) and the study's dollar limit."""
@@ -501,9 +525,10 @@ class Lab:
         with self.db.session() as s:
             p = require_project_role(s, principal, project_id, "pi")
             spec = dict(p.spec)
-            old = {k: spec.get(k) for k in ("data_may_leave_host", "llm_usd_budget")}
+            old = {k: spec.get(k) for k in ("data_may_leave_host", "llm_usd_budget", "claude_only")}
             spec["data_may_leave_host"] = allow_cloud
             spec["llm_usd_budget"] = round(float(usd_budget), 2)
+            spec["claude_only"] = bool(claude_only and allow_cloud)
             p.spec = spec
             audit(
                 s,

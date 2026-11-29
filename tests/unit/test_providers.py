@@ -547,3 +547,98 @@ def test_dated_model_ids_use_their_own_price() -> None:
 
     sonnet = claude_cost_usd("claude-sonnet-5-5-20261001", 1_000_000, 0)
     assert sonnet == claude_cost_usd("claude-sonnet-5-5", 1_000_000, 0) == 2.0
+
+
+def test_embedded_figures_never_reach_a_model() -> None:
+    """A draft with base64 figures became a 1.18M-token prompt; figures are stripped and an
+    oversized prompt is refused before it is sent to a paid model."""
+    import pytest
+
+    from cyberlab_llm import LLMError
+    from cyberlab_llm.gateway import ClaudeProvider, FakeProvider, LLMGateway, strip_embedded
+
+    img = "![Figure 1](data:image/png;base64," + "iVBORw0KGgo" * 50_000 + "=)"
+    assert len(strip_embedded(f"Results.\n\n{img}\n\nMore.")) < 100
+    seen: list[str] = []
+    gw = LLMGateway(FakeProvider(responder=lambda t, s, p: seen.append(p) or "ok"))
+    gw.complete("review", "sys", f"draft {img}", project_id="p1")
+    assert "base64" not in seen[0] and "(embedded figure)" in seen[0]
+
+    class FakeClaude(ClaudeProvider):
+        def __init__(self) -> None:
+            self.model = "claude-sonnet-5-5"
+
+    with pytest.raises(LLMError, match="too large"):
+        FakeClaude().generate("s", "x" * 500_000, False, 0.2)
+
+
+def test_a_call_that_could_cross_the_dollar_limit_is_not_sent() -> None:
+    from cyberlab_llm.gateway import ClaudeProvider, FakeProvider, LLMGateway, LLMResult
+
+    sent: list[str] = []
+
+    class FakeClaude(ClaudeProvider):
+        def __init__(self) -> None:
+            self.model = "claude-sonnet-5-5"
+
+        def generate(self, system, prompt, json_mode=False, temperature=0.2, model=None):  # type: ignore[no-untyped-def,override]
+            sent.append(prompt)
+            return LLMResult("x", "claude", self.model, 1, 1, 0.1, 0.01)
+
+    gw = LLMGateway(FakeClaude(), FakeProvider(), usd_remaining_lookup=lambda _p: 0.05)
+    out = gw.complete("writing", "s", "long prompt " * 20_000, project_id="p1")
+    assert not sent and out.provider != "claude"  # handed to the free model instead
+    gw2 = LLMGateway(FakeClaude(), FakeProvider(), usd_remaining_lookup=lambda _p: 5.0)
+    assert gw2.complete("writing", "s", "short", project_id="p1").provider == "claude"
+
+
+def test_stop_closes_a_streaming_claude_answer() -> None:
+    """Stop pressed while Claude streams: the stream is left (closing the connection) and the
+    error is not turned into a fallback to another model."""
+    import pytest
+
+    from cyberlab_llm import StoppedByUser
+    from cyberlab_llm.gateway import ClaudeProvider, FakeProvider, LLMGateway
+
+    events = {"n": 0}
+
+    class _Streaming(_FakeStream):
+        def __iter__(self):
+            for _ in range(1000):
+                events["n"] += 1
+                yield object()
+
+    fake = _FakeAnthropic(_msg())
+    fake.beta.messages.stream = lambda **kw: _Streaming(_msg())
+    gw = LLMGateway(ClaudeProvider("k", client=fake), FakeProvider(), paused_lookup=lambda _p: True)
+    gw._wait_while_paused = lambda *_a: None  # type: ignore[method-assign]  # pressed mid-call
+    with pytest.raises(StoppedByUser):
+        gw.complete("writing", "s", "p", project_id="p1")
+    assert events["n"] < 1000  # left early, not read to the end
+
+
+def test_claude_only_study_pauses_instead_of_switching_models() -> None:
+    import pytest
+
+    from cyberlab_llm import LLMError, PaidModelHeld
+    from cyberlab_llm.gateway import ClaudeProvider, FakeProvider, LLMGateway
+
+    class Failing(ClaudeProvider):
+        def __init__(self) -> None:
+            self.model = "claude-sonnet-5-5"
+
+        def generate(self, *a, **k):  # type: ignore[no-untyped-def,override]
+            raise LLMError("Claude HTTP 529: overloaded")
+
+    only = LLMGateway(Failing(), FakeProvider(), fallback_allowed_lookup=lambda _p: False)
+    with pytest.raises(PaidModelHeld):
+        only.complete("writing", "s", "p", project_id="p1")
+    with pytest.raises(PaidModelHeld):
+        LLMGateway(
+            Failing(),
+            FakeProvider(),
+            fallback_allowed_lookup=lambda _p: False,
+            usd_remaining_lookup=lambda _p: 0.0,
+        ).complete("writing", "s", "p", project_id="p1")
+    mixed = LLMGateway(Failing(), FakeProvider(), fallback_allowed_lookup=lambda _p: True)
+    assert mixed.complete("writing", "s", "p", project_id="p1").provider == "fake"

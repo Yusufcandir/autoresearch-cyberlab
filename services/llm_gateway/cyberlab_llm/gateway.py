@@ -33,6 +33,17 @@ _SECRET_PATTERNS = [
 ]
 
 
+_EMBEDDED = re.compile(r"data:[a-z]+/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+")
+# about 100,000 tokens: far above any real writing prompt, far below a costly accident
+MAX_PAID_PROMPT_CHARS = 400_000
+
+
+def strip_embedded(text: str) -> str:
+    """Embedded figures (base64 images) are never useful to a language model and can turn a
+    draft into a million-token prompt: they are replaced by a short marker."""
+    return _EMBEDDED.sub("(embedded figure)", text)
+
+
 def redact(text: str) -> str:
     for pat in _SECRET_PATTERNS:
         text = pat.sub("[REDACTED]", text)
@@ -76,6 +87,16 @@ class LLMError(RuntimeError):
 
 class BudgetExceeded(LLMError):
     pass
+
+
+class PaidModelHeld(BudgetExceeded):
+    """A 'Claude only' study could not use Claude: the step stops with the reason (no other
+    model writes instead); after the cause is fixed, Retry replays the paid answers free."""
+
+
+class StoppedByUser(BudgetExceeded):
+    """Pause/Stop pressed while a paid answer was being generated: the stream is closed so
+    nothing more is generated (and billed); the step resumes from its checkpoint later."""
 
 
 @dataclass
@@ -327,8 +348,15 @@ class ClaudeProvider:
         json_mode: bool,
         temperature: float,
         model: str | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> LLMResult:
         # `temperature` is not sent: current Claude models reject sampling parameters.
+        if len(system) + len(prompt) > MAX_PAID_PROMPT_CHARS:
+            # refuse before anything is sent (and paid); the gateway falls back to the local model
+            raise LLMError(
+                f"prompt of {len(system) + len(prompt):,} characters is too large to send to a "
+                "paid model"
+            )
         a = self._anthropic
         model = model or self.model
         extra: dict[str, Any] = (
@@ -345,6 +373,15 @@ class ClaudeProvider:
                 cache_control={"type": "ephemeral"},
                 **extra,
             ) as stream:
+                if should_stop is not None:
+                    # watch Pause/Stop while the answer streams in; leaving the block closes
+                    # the connection, so generation (and billing) stops there
+                    for n, _event in enumerate(stream, 1):
+                        if n % 25 == 0 and should_stop():
+                            raise StoppedByUser(
+                                "stopped from the dashboard while Claude was writing; "
+                                "nothing more is generated"
+                            )
                 msg = stream.get_final_message()
         except a.AuthenticationError as exc:
             raise LLMError("Claude rejected the API key (ANTHROPIC_API_KEY)") from exc
@@ -487,6 +524,10 @@ class LLMGateway:
     budget_lookup: Callable[[str], tuple[int, int]] | None = None  # project -> (used, limit)
     # project -> True when the study's dollar limit is reached (paid calls only)
     usd_exhausted_lookup: Callable[[str], bool] | None = None
+    # project -> dollars left under the study's limit (None = no limit)
+    usd_remaining_lookup: Callable[[str], float | None] | None = None
+    # project -> False when the study must be written by Claude only (no local fallback)
+    fallback_allowed_lookup: Callable[[str], bool] | None = None
     charge: Callable[[str, int], None] | None = None
     # (project_id, usd, model, price_table_version) for the money ledger (spec 14.3)
     charge_usd: Callable[[str, float, str, str], None] | None = None
@@ -547,12 +588,28 @@ class LLMGateway:
             used, limit = self.budget_lookup(project_id)
             if limit and used >= limit:
                 raise BudgetExceeded(f"project {project_id} used {used}/{limit} LLM tokens")
+        left = (
+            self.usd_remaining_lookup(project_id)
+            if project_id and self.usd_remaining_lookup and isinstance(provider, ClaudeProvider)
+            else None
+        )
+        # a call whose worst-case cost would cross the limit is not sent at all
+        would_cross = left is not None and self._worst_case_usd(system, prompt) > left
         if (
             project_id
-            and self.usd_exhausted_lookup
             and isinstance(provider, ClaudeProvider)
-            and self.usd_exhausted_lookup(project_id)
+            and (
+                would_cross
+                or (self.usd_exhausted_lookup is not None and self.usd_exhausted_lookup(project_id))
+            )
         ):
+            if not self._fallback_ok(project_id):
+                raise PaidModelHeld(
+                    "Claude-only study: the next Claude call could pass the dollar limit "
+                    "(spent so far plus this call's worst case). Raise the Dollar limit on the "
+                    "Manuscript tab (or add credit), then press Retry: answers already paid for "
+                    "are not paid again."
+                )
             if self.local is not None:
                 # the dollar limit is reached: the rest is written by the free local model
                 if self.on_status:
@@ -567,7 +624,8 @@ class LLMGateway:
                     f"project {project_id} reached its dollar limit; raise the limit on the "
                     "Manuscript tab or switch to the local model"
                 )
-        full_system = f"TASK: {task}\n{system}"
+        prompt = strip_embedded(prompt)
+        full_system = strip_embedded(f"TASK: {task}\n{system}")
         cache_file = self._cache_file(
             provider, project_id, full_system, prompt, json_mode, temperature
         )
@@ -619,12 +677,32 @@ class LLMGateway:
                         f"or model {self.local.model} is not pulled"
                     )
             if isinstance(provider, ClaudeProvider):
+                kwargs: dict[str, Any] = {}
+                if project_id and self.paused_lookup:
+                    lookup, pid = self.paused_lookup, project_id
+
+                    def stop() -> bool:
+                        return bool(lookup(pid))
+
+                    kwargs["should_stop"] = stop
                 result = provider.generate(
-                    full_system, redact(prompt), json_mode, temperature, self.claude_model()
+                    full_system,
+                    redact(prompt),
+                    json_mode,
+                    temperature,
+                    self.claude_model(),
+                    **kwargs,
                 )
             else:
                 result = provider.generate(full_system, redact(prompt), json_mode, temperature)
+        except StoppedByUser:
+            raise  # never fall back to another model after a Stop: the step waits instead
         except LLMError as primary_error:
+            if isinstance(provider, ClaudeProvider) and not self._fallback_ok(project_id):
+                raise PaidModelHeld(
+                    f"Claude-only study: Claude could not be used ({redact(str(primary_error))[:300]}). "
+                    "Fix the cause, then press Retry: answers already paid for are not paid again."
+                ) from primary_error
             if provider is self.primary and self.local is not None and self.local is not provider:
                 self.last_error = redact(str(primary_error))[:240]
                 logging.getLogger(__name__).warning(
@@ -679,6 +757,18 @@ class LLMGateway:
             }
         )
         return result
+
+    def _fallback_ok(self, project_id: str | None) -> bool:
+        if not project_id or self.fallback_allowed_lookup is None:
+            return True
+        return bool(self.fallback_allowed_lookup(project_id))
+
+    def _worst_case_usd(self, system: str, prompt: str) -> float:
+        """Upper estimate of one call: every input character a token's worth / 3.5, and a long
+        answer (8,000 output tokens, thinking included)."""
+        model = self.claude_model() or getattr(self.primary, "model", "claude-opus-5-5")
+        tokens_in = int((len(system) + len(prompt)) / 3.5) + 50
+        return claude_cost_usd(str(model), tokens_in, 8_000)
 
     def _cache_file(
         self,

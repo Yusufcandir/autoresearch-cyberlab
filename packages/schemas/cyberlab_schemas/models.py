@@ -83,6 +83,8 @@ class ResearchSpec(Versioned):
     llm_usd_budget: float = Field(default=10.0, ge=0, le=10_000)
     # bumped by Rewrite draft and Restart so paid answers are written afresh (answer cache)
     llm_cache_epoch: int = Field(default=0, ge=0)
+    # True: when Claude cannot be used, pause instead of letting the local model write
+    claude_only: bool = False
     deadline: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     language: str = Field(default="en", pattern=r"^[a-z]{2}$")
     output_format: Literal["markdown", "latex", "word"] = "latex"

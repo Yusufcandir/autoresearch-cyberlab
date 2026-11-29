@@ -311,6 +311,7 @@ mark.flag{background:color-mix(in srgb,var(--unverified) 22%,transparent);color:
 {% if role == 'pi' %}<form method="post" action="/projects/{{ project.id }}/writing" class="chips" style="margin-bottom:14px;align-items:center"><input type="hidden" name="csrf" value="{{ csrf }}">
   <span class="chip">Writer <b>{% if project.spec.get('data_may_leave_host') %}cloud model allowed{% else %}local model only{% endif %}</b></span>
   <select name="cloud" title="Public datasets only: may the paid cloud model (Claude) write this study's paper?"><option value="yes" {% if project.spec.get('data_may_leave_host') %}selected{% endif %}>Allow Claude (public data)</option><option value="no" {% if not project.spec.get('data_may_leave_host') %}selected{% endif %}>Local model only</option></select>
+  <select name="only" title="What happens when Claude cannot be used (dollar limit, an API error)"><option value="no" {% if not project.spec.get('claude_only') %}selected{% endif %}>If Claude can't continue: local model finishes</option><option value="yes" {% if project.spec.get('claude_only') %}selected{% endif %}>Claude only: pause and ask me</option></select>
   <label class="chip">Dollar limit $<input name="usd" type="number" step="0.5" min="0" max="10000" value="{{ project.spec.get('llm_usd_budget', 10) }}" style="width:5.5em"></label>
   <span class="chip">Spent <b>${{ '%.2f'|format(project.llm_usd_used or 0) }}</b></span>
   <button class="secondary small">Save writing settings</button></form>{% endif %}
