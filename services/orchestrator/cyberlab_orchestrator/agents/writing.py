@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -237,6 +238,42 @@ def method_facts(
     return facts, prose
 
 
+def section_text(value: Any) -> str:
+    """A section as text, also when the model returned it as paragraphs (a list) or as
+    labelled parts (an object such as {"background": ..., "results": ...})."""
+    if isinstance(value, str | int | float) and not isinstance(value, bool):
+        return str(value).strip()
+    if isinstance(value, list):
+        return "\n\n".join(t for t in (section_text(v) for v in value) if t)
+    if isinstance(value, dict):
+        for k in ("text", "content", "body", "markdown"):
+            if isinstance(value.get(k), str) and len(value) <= 2:
+                return str(value[k]).strip()
+        return "\n\n".join(t for t in (section_text(v) for v in value.values()) if t)
+    return ""
+
+
+def _norm(key: Any) -> str:
+    return re.sub(r"[\s-]+", "_", str(key).strip().lower())
+
+
+def pick_sections(got: Any, keys: list[str]) -> dict[str, str]:
+    """The wanted sections from a model reply; keys match ignoring case, spaces and dashes."""
+    if not isinstance(got, dict):
+        return {}
+    if len(got) == 1 and isinstance(next(iter(got.values())), dict):
+        inner = next(iter(got.values()))  # {"sections": {...}}
+        if any(_norm(k) in keys for k in inner):
+            got = inner
+    found = {_norm(k): v for k, v in got.items()}
+    out = {}
+    for k in keys:
+        text = re.sub(r"^#{1,6}\s+[^\n]*\n+", "", section_text(found.get(k))).strip()
+        if text:
+            out[k] = text
+    return out
+
+
 SECTION_GROUPS = [
     ["introduction", "related_work"],
     ["methodology", "results"],
@@ -258,18 +295,36 @@ def write_sections(ctx: LabContext, pid: str, context: dict[str, Any]) -> dict[s
             "these keys: " + ", ".join(keys) + ". Other sections are written separately."
         )
         out: dict[str, str] = {}
-        for _attempt in range(2):
+        for attempt in range(2):
             try:
-                got = ctx.llm.complete_json("writing.draft", system, payload, project_id=pid)
+                got = ctx.llm.complete_json(
+                    "writing.draft", system, payload, project_id=pid, attempt=attempt
+                )
             except BudgetExceeded:
                 raise  # the PI must raise the budget; retrying cannot help
             except LLMError as exc:
                 errors.append(str(exc)[:300])
                 continue
-            out = {k: str(got[k]) for k in keys if isinstance(got.get(k), str | int | float)}
+            out = pick_sections(got, keys)
             if out:
                 break
         return out
+
+    def plain(key: str) -> str:
+        """One section as plain text: no JSON that can break or drop a key."""
+        system = (
+            SYSTEM.rsplit("Output JSON", 1)[0]
+            + f"\nFor THIS call write ONLY the {key.replace('_', ' ')} section of the paper as "
+            "markdown prose (no heading, no JSON, no comments about the task)."
+        )
+        try:
+            text = ctx.llm.complete("writing.section", system, payload, project_id=pid).text
+        except BudgetExceeded:
+            raise
+        except LLMError as exc:
+            errors.append(str(exc)[:300])
+            return ""
+        return re.sub(r"^#{1,6}\s+[^\n]*\n+", "", text.strip()).strip()
 
     with ThreadPoolExecutor(max_workers=len(SECTION_GROUPS)) as pool:
         parts = list(pool.map(one, SECTION_GROUPS))
@@ -280,6 +335,9 @@ def write_sections(ctx: LabContext, pid: str, context: dict[str, Any]) -> dict[s
     missing = [k for k in wanted if not sections.get(k, "").strip()]
     if missing:  # the model sometimes drops a key: ask once more for just those sections
         sections.update(one(missing))
+    for key in [k for k in wanted if not sections.get(k, "").strip()]:
+        if text := plain(key):  # still missing: one plain-text call for that section
+            sections[key] = text
     if not sections:
         why = f" (last error: {errors[-1]})" if errors else ""
         raise LLMError(f"the writing model returned no sections{why}")

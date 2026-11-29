@@ -336,12 +336,10 @@ def revise(
         "Output JSON with exactly these keys: " + ", ".join(keys) + ".",
         {"issues": issues, "sections": {k: sections[k] for k in keys}, "context": context},
     )
+    from cyberlab_orchestrator.agents.writing import pick_sections
+
     out = dict(sections)
-    if isinstance(got, dict):
-        for k in keys:
-            v = got.get(k)
-            if isinstance(v, str) and v.strip():
-                out[k] = v
+    out.update(pick_sections(got, keys))
     return out
 
 

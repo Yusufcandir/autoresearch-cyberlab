@@ -642,3 +642,38 @@ def test_claude_only_study_pauses_instead_of_switching_models() -> None:
         ).complete("writing", "s", "p", project_id="p1")
     mixed = LLMGateway(Failing(), FakeProvider(), fallback_allowed_lookup=lambda _p: True)
     assert mixed.complete("writing", "s", "p", project_id="p1").provider == "fake"
+
+
+def test_section_replies_in_other_shapes_are_kept() -> None:
+    from cyberlab_orchestrator.agents.writing import pick_sections
+
+    got = {
+        "Abstract": {"background": "We test models.", "results": ["They differ.", "H1 holds."]},
+        "conclusion": ["First point.", "Second point."],
+        "discussion": "## Discussion\n\nText.",
+        "limitations": None,
+    }
+    out = pick_sections(got, ["abstract", "conclusion", "discussion", "limitations"])
+    assert out["abstract"] == "We test models.\n\nThey differ.\n\nH1 holds."
+    assert out["conclusion"] == "First point.\n\nSecond point."
+    assert out["discussion"] == "Text."
+    assert "limitations" not in out
+    assert pick_sections({"sections": {"abstract": "A."}}, ["abstract"]) == {"abstract": "A."}
+
+
+def test_a_retry_is_a_new_call_not_the_cached_failure(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from cyberlab_llm.gateway import ClaudeProvider, LLMGateway, LLMResult
+
+    replies = iter(["not json", '{"a": 1}'])
+
+    class Paid(ClaudeProvider):
+        def __init__(self) -> None:
+            self.model = "claude-sonnet-5-5"
+
+        def generate(self, *a, **k):  # type: ignore[no-untyped-def,override]
+            return LLMResult(next(replies), "claude", self.model, 10, 10, 0.0, 0.001)
+
+    gw = LLMGateway(Paid(), None, cache_dir=tmp_path)
+    assert gw.complete_json("t", "s", "p", project_id="p1") == {"a": 1}
+    # replaying the whole step is free (no third reply exists) and gives the same result
+    assert gw.complete_json("t", "s", "p", project_id="p1") == {"a": 1}

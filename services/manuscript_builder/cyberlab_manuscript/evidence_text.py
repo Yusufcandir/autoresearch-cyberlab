@@ -661,6 +661,11 @@ def transfer_text(analysis: dict[str, Any]) -> str:
             f"The hardest transfer for {pretty(best)} was from {dataset_label(w['train'])} to "
             f"{dataset_label(w['test'])} (macro-F1 {w['macro_f1']:.4f})."
         )
+    sents.append(
+        "Because these runs use the binary task and default settings, their scores are not "
+        "directly comparable with the tuned multi-class results above, and the differences "
+        "between models in this setting were not tested for significance."
+    )
     return " ".join(sents)
 
 

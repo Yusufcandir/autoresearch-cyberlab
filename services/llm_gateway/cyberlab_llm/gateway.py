@@ -578,6 +578,7 @@ class LLMGateway:
         sensitive: bool = False,
         json_mode: bool = False,
         temperature: float = 0.2,
+        attempt: int = 0,
     ) -> LLMResult:
         self._wait_while_paused(project_id, task)
         if project_id and self.private_lookup and self.private_lookup(project_id):
@@ -627,7 +628,7 @@ class LLMGateway:
         prompt = strip_embedded(prompt)
         full_system = strip_embedded(f"TASK: {task}\n{system}")
         cache_file = self._cache_file(
-            provider, project_id, full_system, prompt, json_mode, temperature
+            provider, project_id, full_system, prompt, json_mode, temperature, attempt
         )
         if cache_file is not None and cache_file.exists():
             try:
@@ -778,15 +779,27 @@ class LLMGateway:
         prompt: str,
         json_mode: bool,
         temperature: float,
+        attempt: int = 0,
     ) -> Path | None:
-        """Where a paid answer for exactly this request is kept (None: not cached)."""
+        """Where a paid answer for exactly this request is kept (None: not cached).
+
+        A retry (attempt > 0) has its own entry: replaying the answer that failed would only
+        fail again, while a later replay of the whole step still reproduces every attempt."""
         if self.cache_dir is None or not project_id or not isinstance(provider, ClaudeProvider):
             return None
         epoch = self.cache_epoch_lookup(project_id) if self.cache_epoch_lookup else 0
-        key = json.dumps(
-            [project_id, epoch, self.claude_model(), system, prompt, json_mode, temperature],
-            sort_keys=True,
-        )
+        parts: list[Any] = [
+            project_id,
+            epoch,
+            self.claude_model(),
+            system,
+            prompt,
+            json_mode,
+            temperature,
+        ]
+        if attempt:
+            parts.append(attempt)
+        key = json.dumps(parts, sort_keys=True)
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
         return self.cache_dir / project_id / f"{digest}.json"
 
@@ -823,9 +836,15 @@ class LLMGateway:
 
     def complete_json(self, task: str, system: str, prompt: str, **kw: Any) -> Any:
         last: Exception | None = None
-        for _ in range(2):
+        first = int(kw.pop("attempt", 0)) * 2
+        for i in range(2):
             res = self.complete(
-                task, system + "\nReply with valid JSON only.", prompt, json_mode=True, **kw
+                task,
+                system + "\nReply with valid JSON only.",
+                prompt,
+                json_mode=True,
+                attempt=first + i,
+                **kw,
             )
             try:
                 return res.json()
