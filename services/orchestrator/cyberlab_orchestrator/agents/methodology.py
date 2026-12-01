@@ -228,10 +228,20 @@ def _enforce_intent(
             )
             for n in named
         ]
+        # ablation / robustness variants of the named models are part of the design the goal
+        # asks for (for example xgboost without the TTL features): keep them
+        models += [
+            m
+            for m in protocol.models
+            if m.template in named
+            and m.name not in named
+            and (m.role == "ablation" or "drop_features" in m.params or "test_noise" in m.params)
+        ]
+        kept_names = {m.name for m in models}
         keep = [
             h
             for h in protocol.hypotheses
-            if all(x.strip() in named for x in h.comparison.split(">"))
+            if all(x.strip() in kept_names for x in h.comparison.split(">"))
         ]
         if not keep:
             base = next((n for n in named if n in BASELINES), named[-1])
@@ -261,6 +271,17 @@ def _enforce_intent(
             )
             for i, (a, b, m) in enumerate(stated, 1)
         ]
+        # the agent's tests of an ablation variant come after the goal's own hypotheses
+        variants = {m.name for m in protocol.models if m.role == "ablation"}
+        given = {h.comparison.replace(" ", "") for h in hyps}
+        for h in protocol.hypotheses:
+            sides = [x.strip() for x in h.comparison.split(">")]
+            if (
+                set(sides) & variants
+                and all(x in names for x in sides)
+                and h.comparison.replace(" ", "") not in given
+            ):
+                hyps.append(h.model_copy(update={"id": f"H{len(hyps) + 1}"}))
         notes.append(
             "hypotheses taken from the research goal: "
             + ", ".join(f"{a} > {b} ({m})" for a, b, m in stated)
@@ -288,6 +309,7 @@ def _enforce_intent(
     elif not rqs:
         first = re.split(r"(?<=[.?!])\s", goal.strip(), maxsplit=1)[0] if goal.strip() else ""
         rqs = [first.rstrip(".") + "?"] if first else list(protocol.research_questions)
+    hyps = [h.model_copy(update={"id": f"H{i}"}) for i, h in enumerate(hyps, 1)]
     update: dict[str, Any] = {"hypotheses": hyps, "research_questions": rqs}
     wanted_split = split_from_goal(goal)
     if wanted_split and wanted_split["strategy"] in split_strategies:

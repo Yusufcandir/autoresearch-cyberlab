@@ -107,3 +107,49 @@ def test_model_settings_are_reviewed_defaults_unless_the_pi_asks() -> None:
     proto, notes = _fixed_params(agent_choice, "use random_forest max_depth 20")
     rf = next(m for m in proto.models if m.template == "random_forest")
     assert rf.params["max_depth"] == 20 and any("PI-requested" in n for n in notes)
+
+
+def test_ablation_variants_survive_the_goals_model_line_up() -> None:
+    from cyberlab_schemas import Hypothesis, ModelSpec
+
+    goal = (
+        "Compare random forest, XGBoost, LightGBM, a ResNet-MLP and an FT-Transformer with "
+        "macro-F1 as the primary metric. Test whether XGBoost beats the FT-Transformer and "
+        "whether LightGBM beats the ResNet-MLP. Run an ablation study: XGBoost and LightGBM "
+        "retrained without the TTL features (MIN_TTL, MAX_TTL)."
+    )
+    base = default_protocol("p", "cicids2017-mlcsv-v1")
+    models = [
+        ModelSpec(name=n, template=n, params={}, role="candidate")
+        for n in ("random_forest", "xgboost", "lightgbm", "resnet_mlp", "ft_transformer")
+    ] + [
+        ModelSpec(
+            name=f"{n}_no_ttl",
+            template=n,
+            params={"drop_features": ["MIN_TTL", "MAX_TTL"]},
+            role="ablation",
+        )
+        for n in ("xgboost", "lightgbm")
+    ]
+    hyps = [
+        Hypothesis(
+            id="H1", statement="a", comparison="xgboost > ft_transformer", primary_metric="macro_f1"
+        ),
+        Hypothesis(
+            id="H3", statement="b", comparison="xgboost > xgboost_no_ttl", primary_metric="macro_f1"
+        ),
+        Hypothesis(
+            id="H4",
+            statement="c",
+            comparison="lightgbm > lightgbm_no_ttl",
+            primary_metric="macro_f1",
+        ),
+    ]
+    base = base.model_copy(update={"models": models[:3] + models[5:], "hypotheses": hyps})
+    proto, _ = _enforce_intent(base, research_intent(goal, []), goal)
+    names = {m.name for m in proto.models}
+    assert {"xgboost_no_ttl", "lightgbm_no_ttl", "resnet_mlp", "ft_transformer"} <= names
+    assert next(m for m in proto.models if m.name == "xgboost_no_ttl").params["drop_features"]
+    comps = [h.comparison for h in proto.hypotheses]
+    assert "xgboost > xgboost_no_ttl" in comps and "lightgbm > lightgbm_no_ttl" in comps
+    assert [h.id for h in proto.hypotheses] == [f"H{i}" for i in range(1, len(comps) + 1)]
