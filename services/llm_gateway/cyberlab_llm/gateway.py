@@ -296,6 +296,11 @@ CLAUDE_MODELS: tuple[tuple[str, str], ...] = (
     ("claude-sonnet-5-5", "Sonnet (middle)"),
     ("claude-opus-5-5", "Opus (best, for real studies)"),
 )
+# Tasks that extract, classify or check (no prose for readers): a paid model answers them
+# with low effort, which costs a fraction of the output tokens and does not change the result.
+LOW_EFFORT_TASKS = frozenset(
+    {"literature.matrix", "reviewer.claim_check", "statistics.interpret", "writing.outline"}
+)
 # Server-side refusal fallbacks exist for these models only (not Haiku).
 _FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 
@@ -349,6 +354,7 @@ class ClaudeProvider:
         temperature: float,
         model: str | None = None,
         should_stop: Callable[[], bool] | None = None,
+        effort: str | None = None,
     ) -> LLMResult:
         # `temperature` is not sent: current Claude models reject sampling parameters.
         if len(system) + len(prompt) > MAX_PAID_PROMPT_CHARS:
@@ -369,7 +375,7 @@ class ClaudeProvider:
                 max_tokens=self.max_tokens,
                 system=system,
                 messages=[{"role": "user", "content": prompt}],
-                output_config={"effort": self.effort},
+                output_config={"effort": effort or self.effort},
                 cache_control={"type": "ephemeral"},
                 **extra,
             ) as stream:
@@ -686,6 +692,8 @@ class LLMGateway:
                         return bool(lookup(pid))
 
                     kwargs["should_stop"] = stop
+                if task in LOW_EFFORT_TASKS:
+                    kwargs["effort"] = "low"
                 result = provider.generate(
                     full_system,
                     redact(prompt),

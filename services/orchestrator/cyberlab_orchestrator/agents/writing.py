@@ -324,6 +324,24 @@ def pick_sections(got: Any, keys: list[str]) -> dict[str, str]:
     return out
 
 
+# How much of each paper a section group sees: the full abstract where papers are
+# discussed, a short one where they are only related to the findings, the title where a
+# section cites at most a dataset paper. The abstracts are most of a paid prompt.
+PAPER_DETAIL = {"introduction": 2500, "related_work": 2500, "discussion": 700}
+
+
+def papers_for(context: dict[str, Any], keys: list[str]) -> dict[str, Any]:
+    """The writing context with paper abstracts cut to what these sections need."""
+    limit = max((PAPER_DETAIL.get(k, 0) for k in keys), default=0)
+    papers = {
+        k: {**v, "abstract": str(v.get("abstract") or "")[:limit]}
+        if limit
+        else {f: v[f] for f in ("title", "year", "authors") if f in v}
+        for k, v in (context.get("papers") or {}).items()
+    }
+    return {**context, "papers": papers}
+
+
 SECTION_GROUPS = [
     ["introduction", "related_work"],
     ["methodology", "results"],
@@ -336,7 +354,7 @@ def write_sections(ctx: LabContext, pid: str, context: dict[str, Any]) -> dict[s
 
     Every call sees the same facts, papers and results, so the parts stay consistent.
     """
-    payload = json.dumps(context, default=str)
+    payloads = {tuple(g): json.dumps(papers_for(context, g), default=str) for g in SECTION_GROUPS}
     errors: list[str] = []
 
     def one(keys: list[str]) -> dict[str, str]:
@@ -345,6 +363,7 @@ def write_sections(ctx: LabContext, pid: str, context: dict[str, Any]) -> dict[s
             "these keys: " + ", ".join(keys) + ". Other sections are written separately."
         )
         out: dict[str, str] = {}
+        payload = payloads.get(tuple(keys)) or json.dumps(papers_for(context, keys), default=str)
         for attempt in range(2):
             try:
                 got = ctx.llm.complete_json(
@@ -367,6 +386,7 @@ def write_sections(ctx: LabContext, pid: str, context: dict[str, Any]) -> dict[s
             + f"\nFor THIS call write ONLY the {key.replace('_', ' ')} section of the paper as "
             "markdown prose (no heading, no JSON, no comments about the task)."
         )
+        payload = json.dumps(papers_for(context, [key]), default=str)
         try:
             text = ctx.llm.complete("writing.section", system, payload, project_id=pid).text
         except BudgetExceeded:
@@ -474,7 +494,8 @@ def writing_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
     unresolved: list[dict[str, Any]] = []
     rounds = REFEREE_ROUNDS
     private = ctx.llm.private_lookup(pid) if ctx.llm.private_lookup else True
-    if getattr(ctx.llm.primary, "name", "") == "claude" and not private:
+    paid = getattr(ctx.llm.primary, "name", "") == "claude" and not private
+    if paid:
         # each round rewrites long sections; on a paid model one round keeps the cost down
         rounds = min(REFEREE_ROUNDS, ctx.settings.paid_writing_review_rounds)
     for _round in range(rounds + 1):
@@ -497,7 +518,16 @@ def writing_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
         ]
         if not issues or _round == rounds:
             break
-        sections = revise(ctx, pid, SYSTEM, sections, issues, context)
+        sections = revise(
+            ctx,
+            pid,
+            SYSTEM,
+            sections,
+            issues,
+            papers_for(
+                context, [str(i.get("section", "")).lower().replace(" ", "_") for i in issues]
+            ),
+        )
     # Final revision: the deterministic guardrail removes anything still unsupported.
     final = state.get("revisions", 0) >= MAX_REVISIONS
     models = sorted(
@@ -513,7 +543,17 @@ def writing_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
     # Evidence statements are generated, never written by the model (see evidence_text).
     md, dropped = lock_evidence(md, analysis, facts, prose, rich=True)
     md = link_author_year(strip_internal_ids(md), cites)
-    if unresolved:
+    if unresolved and paid:
+        # no paid call just to word a warning: keep the problems whose quoted text is still
+        # in the final draft (or that quote nothing)
+        flat = " ".join(md.split())
+        unresolved = [
+            i
+            for i in unresolved
+            if not str(i.get("quote") or "").strip()
+            or " ".join(str(i["quote"]).split())[:80] in flat
+        ]
+    elif unresolved:
         # The critic read the draft before the evidence lock replaced or removed sentences;
         # ask once more on the final text so the warning only lists problems still there.
         from cyberlab_manuscript.consistency import sections as md_sections

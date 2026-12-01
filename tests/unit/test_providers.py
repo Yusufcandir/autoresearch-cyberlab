@@ -677,3 +677,32 @@ def test_a_retry_is_a_new_call_not_the_cached_failure(tmp_path) -> None:  # type
     assert gw.complete_json("t", "s", "p", project_id="p1") == {"a": 1}
     # replaying the whole step is free (no third reply exists) and gives the same result
     assert gw.complete_json("t", "s", "p", project_id="p1") == {"a": 1}
+
+
+def test_section_groups_get_only_the_paper_detail_they_need() -> None:
+    from cyberlab_orchestrator.agents.writing import papers_for
+
+    ctx = {"papers": {"A": {"title": "T", "year": 2024, "authors": ["X"], "abstract": "a" * 3000}}}
+    assert len(papers_for(ctx, ["introduction", "related_work"])["papers"]["A"]["abstract"]) == 2500
+    assert len(papers_for(ctx, ["abstract", "discussion"])["papers"]["A"]["abstract"]) == 700
+    assert "abstract" not in papers_for(ctx, ["methodology", "results"])["papers"]["A"]
+    assert papers_for(ctx, ["methodology"])["papers"]["A"]["title"] == "T"
+
+
+def test_extraction_tasks_run_with_low_effort() -> None:
+    from cyberlab_llm.gateway import ClaudeProvider, LLMGateway, LLMResult
+
+    seen = []
+
+    class Paid(ClaudeProvider):
+        def __init__(self) -> None:
+            self.model = "claude-sonnet-5-5"
+
+        def generate(self, *a, effort=None, **k):  # type: ignore[no-untyped-def,override]
+            seen.append(effort)
+            return LLMResult("{}", "claude", self.model, 10, 10, 0.0, 0.001)
+
+    gw = LLMGateway(Paid(), None)
+    gw.complete("literature.matrix", "s", "p")
+    gw.complete("writing.draft", "s", "p")
+    assert seen == ["low", None]
