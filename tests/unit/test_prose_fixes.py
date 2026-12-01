@@ -565,3 +565,63 @@ def test_sentence_without_words_does_not_crash_the_repeat_check() -> None:
         "the evaluated network datasets in this study.\n"
     )
     assert "tree ensembles" in drop_repeated_sentences(md)
+
+
+def test_listed_verdicts_are_not_said_twice() -> None:
+    from cyberlab_manuscript.builder import tidy_prose
+
+    out = tidy_prose("On X, H1 (supported) and H2 (supported) were supported, so A beat B.")
+    assert out == "On X, H1 and H2 were supported, so A beat B."
+    # a verdict that disagrees with the wording is left visible
+    out = tidy_prose("H1 (supported) and H3 (not supported) were supported.")
+    assert "(not supported)" in out
+
+
+def test_findings_are_added_only_where_missing() -> None:
+    from cyberlab_orchestrator.agents.reviewer import ensure_findings
+
+    analysis = {
+        "models": {"xgboost": {"aggregate": {"macro_f1": {"mean": 0.7674, "sd": 0.0044}}}},
+        "hypotheses": [
+            {"id": "H1", "a": "xgboost", "b": "rf", "result": "supported", "p_holm": 0.003},
+            {"id": "H2", "a": "xgboost", "b": "mlp", "result": "supported", "p_holm": 0.006},
+        ],
+    }
+    md = (
+        "# T\n\n## Abstract\n\nXGBoost reached 0.7674 ± 0.0044; H1 (supported).\n\n"
+        "## Introduction\n\nText.\n\n## Conclusion\n\nShort.\n\n## Evidence\n"
+    )
+    out, added = ensure_findings(md, analysis)
+    abstract = out.split("## Abstract")[1].split("## Introduction")[0]
+    assert "H2" in abstract
+    assert "highest mean" not in abstract  # the headline score is already there
+    assert abstract.count("H1") == 1
+    assert "Abstract" in added
+
+
+def test_related_work_is_not_padded_when_the_writer_cites_enough() -> None:
+    from cyberlab_orchestrator.agents.reviewer import ENOUGH_CITED, backfill_related_work
+
+    papers = {f"K{i}": {"title": f"Paper {i}", "authors": ["A B"]} for i in range(30)}
+    cites = "; ".join(f"@K{i}" for i in range(ENOUGH_CITED))
+    md = f"## Related Work\n\nPrior work [{cites}].\n\n## Methodology\n\nM.\n"
+    out, n = backfill_related_work(md, papers, {})
+    assert n == 0 and out == md
+
+
+def test_study_scope_lists_every_dataset_and_analysis() -> None:
+    from cyberlab_orchestrator.agents.writing import study_scope
+
+    analysis = {
+        "models": {
+            "xgboost": {"permutation_importance": {"A": 0.1}, "shap_importance": {"A": 0.2}}
+        },
+        "benchmark": {"datasets": ["nf_unsw_nb15_v2", "nf_ton_iot_v2"]},
+        "transfer": {"datasets": ["nf_unsw_nb15_v2", "nf_ton_iot_v2"]},
+        "hypotheses": [{"id": "H1"}],
+    }
+    scope = study_scope(analysis)
+    assert len(scope["datasets"]) == 2
+    text = " ".join(scope["analyses_run"])
+    assert "2 datasets" in text and "SHAP" in text and "generalization" in text
+    assert scope["analyses_not_run"] == ["ablation"]

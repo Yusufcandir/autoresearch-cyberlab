@@ -172,6 +172,14 @@ def strip_paragraph_connectives(markdown: str) -> str:
     return "\n".join(lines) + sep + rest
 
 
+def paid_writer(ctx: LabContext, pid: str) -> bool:
+    """Claude writes this study: the review fixes the draft in place (flagged sentences are
+    removed, evidence is locked) instead of paying for a second full writing pass; the
+    writer's own critic round has already revised it once."""
+    private = ctx.llm.private_lookup(pid) if ctx.llm.private_lookup else True
+    return getattr(ctx.llm.primary, "name", "") == "claude" and not private
+
+
 def ensure_findings(markdown: str, analysis: dict[str, Any] | None) -> tuple[str, list[str]]:
     """Abstract and Conclusion must state the main findings. If removals (or the writer) left
     either without any hypothesis or measured value, add the evidence-generated findings."""
@@ -194,12 +202,26 @@ def ensure_findings(markdown: str, analysis: dict[str, Any] | None) -> tuple[str
         )
         if complete:  # every hypothesis is already reported here
             continue
-        given = set(split_sentences(text))
-        sents = [s for s in split_sentences(" ".join(body.split())) if s not in given]
+        # add only what is missing: the hypotheses not named here, and the headline score
+        # when the section has no measured value at all
+        has_number = bool(re.search(r"\b\d\.\d{4}\b", body))
+        missing = [h for h in hyp_ids if not re.search(rf"\b{h}\b", body)]
+        sents = split_sentences(" ".join(body.split()))
+        part = " ".join(
+            s
+            for i, s in enumerate(split_sentences(text))
+            if s not in sents
+            and (
+                (i == 0 and not has_number and not re.match(r"H\d+\b", s))
+                or any(re.match(rf"{h}\b", s) for h in missing)
+            )
+        )
+        if not part:
+            continue
         # findings go before the first 'Future work / further research ...' sentence
         future = re.compile(r"(?i)(?:additionally,\s*|moreover,\s*)?(?:future|further)\b")
         at = next((i for i, s in enumerate(sents) if future.match(s)), len(sents))
-        new = " ".join(sents[:at] + [text] + sents[at:])
+        new = " ".join(sents[:at] + [part] + sents[at:])
         markdown = _set_section(markdown, name, body, f"\n\n{new.strip()}\n\n")
         added.append(name)
     from cyberlab_manuscript.evidence_text import benchmark_findings_text
@@ -209,10 +231,20 @@ def ensure_findings(markdown: str, analysis: dict[str, Any] | None) -> tuple[str
         body = _section_bodies(markdown).get(name)
         if body is None or "average rank" in body or bench.split(".")[0] in body:
             continue
+        covered = re.search(r"(?i)transfer|cross-dataset|unseen datasets?|other datasets?", body)
+        extra = " ".join(
+            s
+            for s in split_sentences(bench)
+            # the writer already discussed generalization; the abstract stays short
+            if not (covered and s.startswith("Trained on one dataset"))
+            and not (name == "Abstract" and s.startswith("Repeated on every dataset"))
+        )
+        if not extra:
+            continue
         sents = split_sentences(" ".join(body.split()))
         future = re.compile(r"(?i)(?:additionally,\s*|moreover,\s*)?(?:future|further)\b")
         at = next((i for i, s in enumerate(sents) if future.match(s)), len(sents))
-        new = " ".join(sents[:at] + [bench] + sents[at:])
+        new = " ".join(sents[:at] + [extra] + sents[at:])
         markdown = _set_section(markdown, name, body, f"\n\n{new.strip()}\n\n")
         if name not in added:
             added.append(name)
@@ -307,7 +339,7 @@ def _matrix_sentence(name: str, key: str, row: dict[str, Any]) -> str | None:
     verb = ("studied", "proposed", "examined", "evaluated")[n % 4]
     text = f"{lead} [@{key}] {verb} {_lower_first(method)}"
     if dataset:
-        text += (f" on {dataset}", f" using {dataset}")[n % 2]
+        text += (f" on {_lower_first(dataset)}", f" using {_lower_first(dataset)}")[n % 2]
     if finding and not re.search(r"\d", finding):
         link = ("and reported that", "finding that", "and observed that")[n % 3]
         f = _lower_first(finding)
@@ -347,6 +379,10 @@ def _upper_first(s: str) -> str:
 
 
 MAX_BACKFILL = 12
+# a Related Work that already cites this many papers is left as the writer wrote it:
+# a reference list need not cite every retrieved paper, and one templated sentence
+# per leftover paper reads as padding (and drifts off topic)
+ENOUGH_CITED = 10
 _STOP = {
     "this",
     "that",
@@ -384,7 +420,7 @@ def backfill_related_work(
     body = bodies["Related Work"]
     cited = set(re.findall(r"@([A-Za-z0-9_]+)", " ".join(CITE.findall(body))))
     missing = [k for k in papers if k not in cited]
-    if not missing:
+    if not missing or len(cited & set(papers)) >= ENOUGH_CITED:
         return markdown, 0
     matrix = matrix or {}
     # Only the papers closest to this study are written out (a long list of loosely related
@@ -564,7 +600,7 @@ def reviewer_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
                 "message": f'{c["reason"]} | "{c["sentence"][:160]}"',
             }
         )
-    final = state.get("revisions", 0) >= MAX_REVISIONS
+    final = state.get("revisions", 0) >= MAX_REVISIONS or paid_writer(ctx, pid)
     if final and (checks["unsupported_citations"] or checks["unsupported_claims"]):
         doomed = [c["sentence"] for c in checks["unsupported_citations"]] + [
             c["sentence"] for c in checks["unsupported_claims"]

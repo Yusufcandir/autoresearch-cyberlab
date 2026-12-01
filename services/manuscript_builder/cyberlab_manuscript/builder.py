@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 PLACEHOLDER = re.compile(r"\{\{(metric|ci|hyp|cite|fact|recall):([^}]+)\}\}")
@@ -562,6 +563,10 @@ _HYP_VERB = re.compile(
 )
 
 
+def _drop_verdict(verdict: str, m: re.Match[str]) -> str:
+    return m.group(1).replace(f" ({verdict})", "")
+
+
 def tidy_prose(text: str) -> str:
     """Fix wording problems that come from combining agent prose with rendered evidence."""
     text = _CI_PREFIX.sub("", text)
@@ -584,19 +589,19 @@ def tidy_prose(text: str) -> str:
     text = _HYP_VERB.sub(hyp, text)
     # "(H1 (supported))" -> "(H1, supported)"
     text = re.sub(r"\((H\d+) \((supported|not supported)\)\)", r"(\1, \2)", text)
-    # "H1 (supported) is supported" -> "H1 is supported" (only when the wording agrees)
-    text = re.sub(
-        r"\b(H\d+) \(supported\)(?=\s+(?:(?:is|was|also|has been|clearly)\s+)*"
-        r"(?:supported|holds|held|confirmed))",
-        r"\1",
-        text,
-    )
-    text = re.sub(
-        r"\b(H\d+) \(not supported\)(?=\s+(?:(?:is|was|also|has been)\s+)*"
-        r"(?:not supported|rejected))",
-        r"\1",
-        text,
-    )
+    # "H1 (supported) and H2 (supported) were supported" -> "H1 and H2 were supported"
+    # (only when the wording agrees with every verdict in the list)
+    for verdict, verbs in (
+        ("supported", r"supported|holds?|held|confirmed"),
+        ("not supported", r"not supported|rejected|did not hold|does not hold"),
+    ):
+        one = rf"H\d+ \({verdict}\)"
+        text = re.sub(
+            rf"\b((?:{one}(?:,\s*|,?\s+and\s+))*{one})(?=\s+(?:(?:is|are|was|were|also|both|"
+            rf"has been|have been|clearly)\s+)*(?:{verbs})\b)",
+            partial(_drop_verdict, verdict),
+            text,
+        )
     # "only Rare (9 test rows) test rows" -> "only 9 test rows" (a fact used as a number)
     text = re.sub(r"\b[A-Z][\w-]* \(([\d,]+) test rows\) test rows\b", r"\1 test rows", text)
     # "([@Key])" -> "[@Key]"

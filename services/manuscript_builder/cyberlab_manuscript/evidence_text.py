@@ -248,12 +248,18 @@ def benchmark_discussion_text(analysis: dict[str, Any]) -> str:
         + _and([f"{pretty(m)} on {dataset_label(ds)}" for ds, m in lead.items()])
         + "."
     ]
+    failed: dict[tuple[str, ...], list[str]] = {}
     for hid, (yes, no) in hypothesis_by_dataset(analysis).items():
         if yes and no:
-            out.append(
-                f"{hid} did not hold on {_and([dataset_label(d) for d in no])}, so the result "
-                "on one NetFlow dataset does not carry over to every other."
-            )
+            failed.setdefault(tuple(no), []).append(hid)
+    for where, hids in failed.items():
+        out.append(
+            f"{_and(hids)} did not hold on {_and([dataset_label(d) for d in where])}, so "
+            + ("these results" if len(hids) > 1 else "the result")
+            + " on one NetFlow dataset do"
+            + ("" if len(hids) > 1 else "es")
+            + " not carry over to every other."
+        )
     t = (analysis.get("transfer") or {}).get("models") or {}
     gaps = [
         v["in_domain"] - v["cross_domain"]

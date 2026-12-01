@@ -69,6 +69,11 @@ SYSTEM = (
     "9. Refer to tables and figures only with these placeholders, which become numbered "
     "references: {{ref:table_main}}, {{ref:table_hypotheses}}, {{ref:table_per_class}}, "
     "{{ref:table_classes}}, {{ref:figure_ci}}, {{ref:figure_recall}}, {{ref:figure_confusion}}.\n"
+    "10. 'study_scope' lists what this study actually did (every dataset and every analysis "
+    "that was run). The introduction's contributions and the abstract describe exactly that "
+    "scope: name all datasets when there are several, and list each analysis that was run "
+    "(for example the cross-dataset ranking, generalization, explainability, efficiency, "
+    "ablation); never describe the study as smaller than it is, and never add one it lacks.\n"
     "Output JSON with keys abstract, introduction, related_work, methodology, results, "
     "discussion, limitations, conclusion (markdown strings, no headings)."
 )
@@ -236,6 +241,51 @@ def method_facts(
             facts[f"{name}_cross_dataset_macro_f1"] = f"{v['cross_domain']:.4f}"
             facts[f"{name}_generalization_drop"] = f"{v['in_domain'] - v['cross_domain']:.4f}"
     return facts, prose
+
+
+def study_scope(analysis: dict[str, Any]) -> dict[str, Any]:
+    """What the study ran, from the stored analysis (the writer may not shrink or pad it)."""
+    from cyberlab_manuscript.evidence_text import dataset_label
+
+    models = analysis.get("models", {})
+    bench = analysis.get("benchmark") or {}
+    datasets = [dataset_label(d) for d in bench.get("datasets") or []]
+    transfer = analysis.get("transfer") or {}
+    ran = []
+    if len(datasets) > 1:
+        ran.append(
+            f"benchmark on {len(datasets)} datasets with a Friedman/Nemenyi ranking of the models"
+        )
+    if analysis.get("hypotheses"):
+        ran.append(
+            f"{len(analysis['hypotheses'])} pre-specified hypotheses, paired permutation tests "
+            "with Holm correction" + (", repeated on every dataset" if len(datasets) > 1 else "")
+        )
+    if any(m.get("permutation_importance") for m in models.values()):
+        ran.append(
+            "explainability: permutation importance"
+            + (" and SHAP" if any(m.get("shap_importance") for m in models.values()) else "")
+        )
+    if len(transfer.get("datasets") or []) > 1:
+        ran.append("cross-dataset generalization (train on one dataset, test on the others)")
+    if any(m.get("efficiency") for m in models.values()):
+        ran.append("efficiency: training time and inference latency")
+    if analysis.get("ablations"):
+        ran.append("feature ablation with paired tests")
+    return {
+        "models": len(models),
+        "datasets": datasets or None,
+        "primary_dataset": datasets[0] if datasets else None,
+        "analyses_run": ran,
+        "analyses_not_run": [
+            a
+            for a, done in (
+                ("ablation", bool(analysis.get("ablations"))),
+                ("cross-dataset generalization", len(transfer.get("datasets") or []) > 1),
+            )
+            if not done
+        ],
+    }
 
 
 def section_text(value: Any) -> str:
@@ -407,6 +457,7 @@ def writing_agent(ctx: LabContext, state: dict[str, Any]) -> dict[str, Any]:
         if c["status"] in ("WARNING", "NOT_EVALUATED")
     ]
     context["evidence_brief"] = brief
+    context["study_scope"] = study_scope(analysis)
     package = evidence_package(
         spec.title, spec.goal, analysis, _protocol_body(ctx, pid, analysis), cites
     )
