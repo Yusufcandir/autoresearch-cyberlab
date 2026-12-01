@@ -153,3 +153,27 @@ def test_ablation_variants_survive_the_goals_model_line_up() -> None:
     comps = [h.comparison for h in proto.hypotheses]
     assert "xgboost > xgboost_no_ttl" in comps and "lightgbm > lightgbm_no_ttl" in comps
     assert [h.id for h in proto.hypotheses] == [f"H{i}" for i in range(1, len(comps) + 1)]
+
+
+def test_every_ablation_variant_gets_a_hypothesis() -> None:
+    from cyberlab_schemas import ModelSpec
+
+    goal = (
+        "Compare XGBoost and random forest on macro-F1, with an ablation without the TTL features."
+    )
+    base = default_protocol("p", "cicids2017-mlcsv-v1")
+    models = [
+        ModelSpec(name="random_forest", template="random_forest", params={}, role="baseline"),
+        ModelSpec(name="xgboost", template="xgboost", params={}, role="candidate"),
+        ModelSpec(
+            name="xgboost_no_ttl",
+            template="xgboost",
+            params={"drop_features": ["MIN_TTL"]},
+            role="ablation",
+        ),
+    ]
+    base = base.model_copy(update={"models": models})
+    proto, _ = _enforce_intent(base, research_intent(goal, []), goal)
+    comps = [h.comparison for h in proto.hypotheses]
+    assert comps.count("xgboost > xgboost_no_ttl") == 1
+    assert [h.id for h in proto.hypotheses] == [f"H{i}" for i in range(1, len(comps) + 1)]

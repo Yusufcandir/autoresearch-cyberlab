@@ -309,6 +309,29 @@ def _enforce_intent(
     elif not rqs:
         first = re.split(r"(?<=[.?!])\s", goal.strip(), maxsplit=1)[0] if goal.strip() else ""
         rqs = [first.rstrip(".") + "?"] if first else list(protocol.research_questions)
+    # every ablation variant is tested against its full model, whether or not the agent
+    # wrote that hypothesis (so the test is also repeated on every benchmark dataset)
+    have = {h.comparison.replace(" ", "") for h in hyps}
+    m_abl = metric or (hyps[0].primary_metric if hyps else "macro_f1")
+    for v in [m for m in protocol.models if m.role == "ablation"]:
+        full = next(
+            (
+                m.name
+                for m in protocol.models
+                if m.template == v.template and m.role != "ablation" and m.name in names
+            ),
+            None,
+        )
+        if full and f"{full}>{v.name}" not in have:
+            hyps.append(
+                Hypothesis(
+                    id="H0",
+                    statement=hypothesis_statement(full, v.name, m_abl),
+                    comparison=f"{full} > {v.name}",
+                    primary_metric=m_abl,
+                )
+            )
+            have.add(f"{full}>{v.name}")
     hyps = [h.model_copy(update={"id": f"H{i}"}) for i, h in enumerate(hyps, 1)]
     update: dict[str, Any] = {"hypotheses": hyps, "research_questions": rqs}
     wanted_split = split_from_goal(goal)
