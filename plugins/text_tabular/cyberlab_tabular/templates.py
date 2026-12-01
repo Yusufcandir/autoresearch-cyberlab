@@ -185,6 +185,11 @@ def _lgbm(p: dict[str, Any], seed: int, gpu: bool) -> Any:
         subsample=p.get("subsample", 0.9),
         subsample_freq=1,
         colsample_bytree=p.get("colsample_bytree", 0.9),
+        # a leaf needs a total hessian of 1 (as in XGBoost): with the default 1e-3, multiclass
+        # leaves fitted to a few confidently classified rows got huge outputs and some seeds
+        # diverged (macro-F1 0.06-0.36 next to 0.76 for the other seeds)
+        min_child_weight=1.0,
+        max_delta_step=2.0,  # caps a leaf's output before shrinkage (same purpose)
         random_state=seed,
         n_jobs=_N_JOBS,
         verbose=-1,

@@ -625,3 +625,39 @@ def test_study_scope_lists_every_dataset_and_analysis() -> None:
     text = " ".join(scope["analyses_run"])
     assert "2 datasets" in text and "SHAP" in text and "generalization" in text
     assert scope["analyses_not_run"] == ["ablation"]
+
+
+def test_evidence_lock_adds_only_the_missing_hypotheses() -> None:
+    from cyberlab_manuscript.evidence_text import missing_findings
+
+    analysis = {
+        "models": {"xgboost": {"aggregate": {"macro_f1": {"mean": 0.7655, "sd": 0.0115}}}},
+        "hypotheses": [
+            {"id": "H1", "a": "xgboost", "b": "rf", "result": "supported", "p_holm": 0.004},
+            {"id": "H2", "a": "lightgbm", "b": "mlp", "result": "supported", "p_holm": 0.004},
+        ],
+    }
+    add = missing_findings("XGBoost reached 0.7655 ± 0.0115; H1 (supported).", analysis)
+    assert add.startswith("H2") and "H1" not in add and "highest mean" not in add
+    assert missing_findings("H1 (supported) and H2 (supported) at 0.7655.", analysis) == ""
+
+
+def test_an_ablation_variant_that_leads_a_dataset_is_reported() -> None:
+    from cyberlab_manuscript.evidence_text import benchmark_discussion_text
+
+    analysis = {
+        "models": {
+            "xgboost": {"template": "xgboost", "role": "candidate"},
+            "xgboost_no_ttl": {"template": "xgboost", "role": "ablation"},
+        },
+        "benchmark": {
+            "datasets": ["nf_unsw_nb15_v2", "nf_ton_iot_v2"],
+            "scores": {
+                "nf_unsw_nb15_v2": {"xgboost": 0.77, "xgboost_no_ttl": 0.73},
+                "nf_ton_iot_v2": {"xgboost": 0.60, "xgboost_no_ttl": 0.65},
+            },
+            "per_dataset": {},
+        },
+    }
+    text = benchmark_discussion_text(analysis)
+    assert "help on some datasets but not on these" in text

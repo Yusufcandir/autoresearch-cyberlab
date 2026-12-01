@@ -152,6 +152,11 @@ def untested_pairs_sentence(analysis: dict[str, Any]) -> str:
     ]
     if not untested:
         return ""
+    if len(untested) > 4:
+        return (
+            f"The other {len(untested)} model pairs were not tested for significance, so the "
+            "paper makes no claim about their relative order beyond the measured means."
+        )
     return (
         "No significance test was run for the other pairs ("
         + "; ".join(untested)
@@ -248,6 +253,25 @@ def benchmark_discussion_text(analysis: dict[str, Any]) -> str:
         + _and([f"{pretty(m)} on {dataset_label(ds)}" for ds, m in lead.items()])
         + "."
     ]
+    models = analysis.get("models", {})
+    for m, info in models.items():
+        won = [ds for ds, w in lead.items() if w == m]
+        full = next(
+            (
+                n
+                for n, i in models.items()
+                if i.get("template") == info.get("template")
+                and n != m
+                and i.get("role") != "ablation"
+            ),
+            None,
+        )
+        if info.get("role") == "ablation" and won and full:
+            out.append(
+                f"On {_and([dataset_label(d) for d in won])}, {pretty(m)} scored higher than "
+                f"{pretty(full)} and every other model, so the features it leaves out help on "
+                "some datasets but not on these."
+            )
     failed: dict[tuple[str, ...], list[str]] = {}
     for hid, (yes, no) in hypothesis_by_dataset(analysis).items():
         if yes and no:
@@ -438,8 +462,9 @@ def efficiency_text(analysis: dict[str, Any]) -> str:
         if e.get("inference_ms_per_1000") is not None
     ]
     out = (
-        "{{ref:table_efficiency}} gives the time of the final training run (excluding the "
-        f"settings search) and the inference latency. {_cap(pretty(fast))} trained fastest "
+        "{{ref:table_efficiency}} gives the time of the final training run"
+        + (" (excluding the settings search)" if _tuned(analysis) else "")
+        + f" and the inference latency. {_cap(pretty(fast))} trained fastest "
         f"({eff[fast]['train_seconds']:.1f} s) and {pretty(slow)} slowest "
         f"({eff[slow]['train_seconds']:.1f} s)"
     )
@@ -612,8 +637,9 @@ def benchmark_method_text(analysis: dict[str, Any]) -> str:
     if not others:
         return ""
     return (
-        f"To test whether the findings hold beyond one dataset, the same models, seeds, settings "
-        f"search and budget were also run on {_and([dataset_label(d) for d in others])}. Each "
+        "To test whether the findings hold beyond one dataset, the same models, seeds and "
+        + ("settings search and budget" if _tuned(analysis) else "fixed settings")
+        + f" were also run on {_and([dataset_label(d) for d in others])}. Each "
         "dataset was cleaned, de-duplicated and split on its own (its official partition when it "
         "has one, otherwise a stratified split), and no rows are shared between datasets. The "
         "stated hypotheses were repeated on every additional dataset as secondary tests, with "
@@ -669,7 +695,7 @@ def transfer_text(analysis: dict[str, Any]) -> str:
         )
     sents.append(
         "Because these runs use the binary task and default settings, their scores are not "
-        "directly comparable with the tuned multi-class results above, and the differences "
+        "directly comparable with the multi-class results above, and the differences "
         "between models in this setting were not tested for significance."
     )
     return " ".join(sents)
@@ -977,6 +1003,24 @@ def forbidden_rich(sentence: str, context: str, known: list[str]) -> str | None:
     return None
 
 
+def missing_findings(text: str, analysis: dict[str, Any]) -> str:
+    """The findings a section still lacks: one sentence per tested hypothesis it does not
+    name, and the headline score when it reports no measured value at all."""
+    sents = split_sentences(findings_text(analysis))
+    has_number = bool(re.search(r"\b\d\.\d{4}\b", text))
+    missing = [h["id"] for h in _tested_hyps(analysis) if not re.search(rf"\b{h['id']}\b", text)]
+    return " ".join(
+        s
+        for i, s in enumerate(sents)
+        if (i == 0 and not has_number and not re.match(r"H\d+\b", s))
+        or any(re.match(rf"{h}\b", s) for h in missing)
+    )
+
+
+def _tuned(analysis: dict[str, Any]) -> bool:
+    return any(m.get("tuned") for m in analysis.get("models", {}).values())
+
+
 def _states_all_hypotheses(text: str, analysis: dict[str, Any]) -> bool:
     ids = [h["id"] for h in _tested_hyps(analysis)]
     return bool(ids) and all(
@@ -1102,12 +1146,12 @@ def lock_evidence(
                 lead.insert(0, bench)
             kept = "\n\n".join(([kept] if kept else []) + lead)
         elif name == "Abstract":
-            kept = (kept + " " + findings_text(analysis)).strip()
-        elif name == "Conclusion":
+            kept = (kept + " " + missing_findings(kept, analysis)).strip()
+        elif name == "Conclusion" and (add := missing_findings(kept, analysis)):
             sents = split_sentences(" ".join(kept.split()))
             future = re.compile(r"(?i)(?:additionally,\s*|moreover,\s*)?(?:future|further)\b")
             at = next((i for i, s in enumerate(sents) if future.match(s)), len(sents))
-            kept = " ".join(sents[:at] + [findings_text(analysis)] + sents[at:])
+            kept = " ".join(sents[:at] + [add] + sents[at:])
         elif name == "Discussion":
             lead = [
                 p

@@ -173,6 +173,10 @@ class TabNet(nn.Module):
 # ---------------------------------------------------------------------------- estimator
 
 
+MIN_STEPS = 3000
+MAX_EPOCHS = 200
+
+
 class TorchTabularClassifier:
     """scikit-learn style wrapper: fit(X, y) with integer labels, predict, predict_proba."""
 
@@ -236,15 +240,19 @@ class TorchTabularClassifier:
         opt = torch.optim.AdamW(
             self.model_.parameters(), lr=self.lr, weight_decay=self.weight_decay
         )
-        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, self.epochs))
+        # at least ~100 optimiser steps per epoch and MIN_STEPS in total: on a small dataset
+        # (NF-UNSW-NB15-v2 after de-duplication) 30 epochs of 1024-row batches were under 1,000
+        # steps, too few for a transformer to leave the majority class (macro-F1 0.36)
+        bs = max(32, min(self.batch_size, len(xt) // 100 or 32))
+        per_epoch = max(1, math.ceil(len(xt) / bs))
+        epochs = min(MAX_EPOCHS, max(self.epochs, math.ceil(MIN_STEPS / per_epoch)))
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs))
         amp = self.device.type == "cuda"
         scaler = torch.amp.GradScaler("cuda", enabled=amp)
         xt_t = torch.from_numpy(xt)
         yt_t = torch.from_numpy(yt.astype(np.int64))
         best, best_state, bad = math.inf, None, 0
-        # at least ~20 optimiser steps per epoch, so small datasets still train
-        bs = max(32, min(self.batch_size, len(xt) // 20 or 32))
-        for epoch in range(self.epochs):
+        for epoch in range(epochs):
             self.model_.train()
             perm = torch.from_numpy(rng.permutation(len(xt)))
             total = 0.0

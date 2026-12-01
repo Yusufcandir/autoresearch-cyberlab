@@ -179,7 +179,12 @@ def method_facts(
         "test_days": ", ".join(split_spec.test_days),
     }
     prose = [
-        "Rows with infinite or missing feature values were removed (facts.rows_dropped_inf_nan).",
+        (
+            "Rows with infinite or missing feature values were removed "
+            "(facts.rows_dropped_inf_nan)."
+            if notes.get("rows_with_inf_or_nan_dropped")
+            else "No rows had infinite or missing feature values."
+        ),
         "Exact duplicate rows (same features and label) were removed, and feature vectors that "
         "appeared with conflicting labels were removed entirely "
         "(facts.rows_removed_duplicates_or_conflicts in total).",

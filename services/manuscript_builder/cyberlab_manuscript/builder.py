@@ -1195,8 +1195,13 @@ def build_manuscript(
                     "",
                     numbered(
                         "table_efficiency",
-                        "Training time and inference latency per model (final training run, "
-                        "excluding the settings search; means over seeds).",
+                        "Training time and inference latency per model (final training run"
+                        + (
+                            ", excluding the settings search"
+                            if any(m.get("tuned") for m in analysis["models"].values())
+                            else ""
+                        )
+                        + "; means over seeds).",
                         et,
                     ),
                     "",
