@@ -567,6 +567,35 @@ def _drop_verdict(verdict: str, m: re.Match[str]) -> str:
     return m.group(1).replace(f" ({verdict})", "")
 
 
+_VERDICT = r"H\d+ \((?:not )?supported\)"
+_VERDICT_LIST = rf"(?:{_VERDICT}(?:,\s*|;\s*|,?\s+and\s+))+{_VERDICT}"
+
+
+def _verdicts(s: str) -> list[tuple[str, str]]:
+    return re.findall(r"(H\d+) \((supported|not supported)\)", s)
+
+
+def _ids(items: list[tuple[str, str]]) -> str:
+    ids = [h for h, _ in items]
+    return ", ".join(ids[:-1]) + " and " + ids[-1] if len(ids) > 1 else ids[0]
+
+
+def _verdict_list_paren(m: re.Match[str]) -> str:
+    """'(H3 (supported), H4 (supported))' -> '(H3 and H4 supported)'."""
+    items = _verdicts(m.group(1))
+    if len({r for _, r in items}) == 1:
+        return f"({_ids(items)} {items[0][1]})"
+    return "(" + ", ".join(f"{h} {r}" for h, r in items) + ")"
+
+
+def _verdict_list_bare(m: re.Match[str]) -> str:
+    """'H1 (supported) and H2 (supported);' (no verb) -> 'H1 and H2 were supported;'."""
+    items = _verdicts(m.group(1))
+    if len({r for _, r in items}) == 1:
+        return f"{_ids(items)} were {items[0][1]}"
+    return ", ".join(f"{h} was {r}" for h, r in items)
+
+
 def tidy_prose(text: str) -> str:
     """Fix wording problems that come from combining agent prose with rendered evidence."""
     text = _CI_PREFIX.sub("", text)
@@ -587,6 +616,9 @@ def tidy_prose(text: str) -> str:
         return ", but ".join(parts) + tail
 
     text = _HYP_VERB.sub(hyp, text)
+    # lists of verdicts with no verb of their own
+    text = re.sub(rf"\(({_VERDICT_LIST})\)", _verdict_list_paren, text)
+    text = re.sub(rf"\b({_VERDICT_LIST})(?=\s*(?:[;.]|$))", _verdict_list_bare, text)
     # "(H1 (supported))" -> "(H1, supported)"
     text = re.sub(r"\((H\d+) \((supported|not supported)\)\)", r"(\1, \2)", text)
     # "H1 (supported) and H2 (supported) were supported" -> "H1 and H2 were supported"
@@ -821,7 +853,9 @@ def transfer_table(analysis: dict[str, Any]) -> str:
 
 
 def ablation_table(analysis: dict[str, Any]) -> str:
-    abl = analysis.get("ablations") or []
+    from cyberlab_manuscript.evidence_text import ablation_view
+
+    abl = ablation_view(analysis)
     if not abl:
         return ""
     lines = [

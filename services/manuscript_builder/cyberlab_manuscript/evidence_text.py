@@ -477,8 +477,32 @@ def _ms(v: float) -> str:
     return "< 0.1" if v < 0.1 else f"{v:.1f}" if v < 100 else f"{v:,.0f}"
 
 
+def ablation_view(analysis: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ablation comparisons, with the interval, p-value and verdict of the stated
+    hypothesis when one tests the same pair, so the paper gives one set of numbers."""
+    out = []
+    for x in analysis.get("ablations") or []:
+        h = next(
+            (
+                h
+                for h in analysis.get("hypotheses", [])
+                if h.get("a") == x.get("base") and h.get("b") == x.get("model") and "p_holm" in h
+            ),
+            None,
+        )
+        if h is not None:
+            x = {
+                **x,
+                "effect": h.get("effect") or x.get("effect"),
+                "p_holm": h["p_holm"],
+                "significant": h.get("result") == "supported",
+            }
+        out.append(x)
+    return out
+
+
 def ablation_text(analysis: dict[str, Any]) -> str:
-    abl = analysis.get("ablations") or []
+    abl = ablation_view(analysis)
     if not abl:
         return ""
     sents = [
@@ -637,8 +661,8 @@ def benchmark_method_text(analysis: dict[str, Any]) -> str:
     if not others:
         return ""
     return (
-        "To test whether the findings hold beyond one dataset, the same models, seeds and "
-        + ("settings search and budget" if _tuned(analysis) else "fixed settings")
+        "To test whether the findings hold beyond one dataset, the same models, seeds, "
+        + ("settings search and budget" if _tuned(analysis) else "and fixed settings")
         + f" were also run on {_and([dataset_label(d) for d in others])}. Each "
         "dataset was cleaned, de-duplicated and split on its own (its official partition when it "
         "has one, otherwise a stratified split), and no rows are shared between datasets. The "

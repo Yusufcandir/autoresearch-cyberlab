@@ -661,3 +661,45 @@ def test_an_ablation_variant_that_leads_a_dataset_is_reported() -> None:
     }
     text = benchmark_discussion_text(analysis)
     assert "help on some datasets but not on these" in text
+
+
+def test_verdict_lists_without_a_verb_read_as_sentences() -> None:
+    from cyberlab_manuscript.builder import tidy_prose
+
+    assert (
+        tidy_prose("On that dataset H1 (supported) and H2 (supported); neither held elsewhere.")
+        == "On that dataset H1 and H2 were supported; neither held elsewhere."
+    )
+    assert (
+        tidy_prose("lowered macro-F1 (H3 (supported), H4 (supported)), but")
+        == "lowered macro-F1 (H3 and H4 supported), but"
+    )
+    assert tidy_prose("(H1 (supported); H2 (not supported))") == "(H1 supported, H2 not supported)"
+
+
+def test_ablation_numbers_match_the_hypothesis_testing_the_same_pair() -> None:
+    from cyberlab_manuscript.evidence_text import ablation_view
+
+    analysis = {
+        "ablations": [
+            {
+                "model": "xgb_no_ttl",
+                "base": "xgb",
+                "effect": {"point": 0.02, "low": -0.0004, "high": 0.037},
+                "p_holm": 0.046,
+                "significant": True,
+            },
+        ],
+        "hypotheses": [
+            {
+                "id": "H3",
+                "a": "xgb",
+                "b": "xgb_no_ttl",
+                "p_holm": 0.046,
+                "result": "supported",
+                "effect": {"point": 0.0184, "low": -0.0019, "high": 0.0373},
+            },
+        ],
+    }
+    x = ablation_view(analysis)[0]
+    assert x["effect"]["low"] == -0.0019 and x["significant"]
