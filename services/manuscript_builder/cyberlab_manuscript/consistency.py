@@ -12,6 +12,8 @@ draft (a small local model makes them far more often than Gemini):
   train/test overlap rows.
 - RESULT_IN_METHOD: a measured score appears in Introduction, Related Work or Methodology,
   usually because a metric placeholder was used where a model name was meant.
+- SCORE_MISMATCH: a model's stated score (e.g. "LightGBM reached a macro-F1 of 0.8012") is
+  not a value recorded for that model and metric; the flag names the recorded value.
 - UNRESOLVED_PLACEHOLDER: a sentence still contains '[not reported]', '[missing evidence]' or
   '[number removed]', i.e. the writer referred to a fact that does not exist.
 """
@@ -154,6 +156,63 @@ def mentions(sentence: str, known: list[str]) -> list[tuple[int, str]]:
         for m in re.finditer(pat, sentence, re.I):
             found += [(m.start(), n) for n in members if n in known]
     return sorted(set(found))
+
+
+METRIC_WORDS = {
+    "macro_f1": r"macro[- ]?F1(?:[- ]score)?",
+    "balanced_accuracy": r"balanced accuracy",
+    "accuracy": r"(?<!balanced )accuracy",
+    "mcc": r"\bMCC\b|Matthews correlation(?: coefficient)?",
+}
+STATED_SCORE = r"(?:\s+(?:score|value|mean))?(?:\s+(?:of|was|is|=|:|at|reached|equal to)){0,2}\s+(\d\.\d{2,6})\b"
+
+
+def recorded_values(analysis: dict[str, Any], model: str, metric: str) -> list[float]:
+    """Every value recorded for one model and metric: the main result, each benchmark dataset,
+    its seeds' spread and its confidence interval."""
+    out: list[float] = []
+
+    def add(m: dict[str, Any] | None) -> None:
+        if not m:
+            return
+        agg = (m.get("aggregate") or {}).get(metric) or {}
+        out.extend(float(agg[k]) for k in ("mean", "sd") if agg.get(k) is not None)
+        ci = m.get(f"{metric}_ci") or {}
+        out.extend(float(ci[k]) for k in ("low", "high") if ci.get(k) is not None)
+
+    add((analysis.get("models") or {}).get(model))
+    for d in ((analysis.get("benchmark") or {}).get("per_dataset") or {}).values():
+        add((d.get("models") or {}).get(model))
+    return out
+
+
+def score_value_problem(sentence: str, analysis: dict[str, Any], known: list[str]) -> str | None:
+    """A score stated right after a metric name, for the closest model named before it, that
+    matches none of that model's recorded values at the precision written."""
+    named = mentions(sentence, known)
+    if not named:
+        return None
+    for metric, words in METRIC_WORDS.items():
+        for m in re.finditer(f"(?:{words}){STATED_SCORE}", sentence, re.I):
+            before = [n for pos, n in named if pos < m.start()]
+            if not before:
+                continue
+            model, text = before[-1], m.group(1)
+            values = recorded_values(analysis, model, metric)
+            if not values:
+                continue
+            places = len(text.split(".")[1])
+            if any(abs(float(text) - v) <= 0.5 * 10**-places + 1e-12 for v in values):
+                continue
+            main = ((analysis.get("models") or {}).get(model) or {}).get("aggregate", {})
+            rec = (main.get(metric) or {}).get("mean")
+            where = f"models.{model}.aggregate.{metric}.mean"
+            recorded = f"{rec:.4f}" if rec is not None else f"{values[0]:.4f}"
+            return (
+                f"states {metric.replace('_', '-')} {text} for {model}, but the recorded value "
+                f"is {recorded} (analysis.json {where})"
+            )
+    return None
 
 
 def comparisons(sentence: str, known: list[str]) -> list[tuple[str, str, str]]:
@@ -673,6 +732,10 @@ def consistency_issues(markdown: str, analysis: dict[str, Any]) -> list[dict[str
             # the generated verdict 'H2 (A scores higher than B ...) was not supported'
             # restates the hypothesis inside brackets; it is not a claim that A beats B
             if re.match(r"^H\d+ \(", sent) and re.search(r"\) was (?:not )?supported\b", sent):
+                continue
+            wrong_score = score_value_problem(sent, analysis, known)
+            if wrong_score:
+                add(name, sent, "SCORE_MISMATCH", wrong_score)
                 continue
             wrong_best = best_claim_problem(sent, analysis, known)
             if wrong_best:

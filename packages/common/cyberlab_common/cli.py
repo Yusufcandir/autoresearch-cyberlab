@@ -49,6 +49,11 @@ def _gpu_baseline(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["verify"]:  # its own options come before its step: hand it everything
+        from cyberlab_verify.cli import main as verify_main
+
+        return verify_main(argv[1:])
     parser = argparse.ArgumentParser(prog="cyberlab", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -143,6 +148,11 @@ def main(argv: list[str] | None = None) -> int:
         "target", help="target URL, e.g. postgresql+psycopg://cyberlab:PW@127.0.0.1:5433/cyberlab"
     )
     p.set_defaults(func=_migrate_db)
+
+    p = sub.add_parser(
+        "verify", add_help=False, help="Phase 3 checks of a finished study (cyberlab verify -h)"
+    )
+    p.set_defaults(func=lambda a: 2)
 
     args = parser.parse_args(argv)
     result: int = args.func(args)

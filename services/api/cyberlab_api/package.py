@@ -124,7 +124,9 @@ def build_package(s: Session, project_id: str) -> tuple[str, bytes]:
             arts = rc.get("artifacts", {})
             info: dict[str, Any] = {}
             folder = f"runs/{r.experiment_id}"
-            for name in RUN_FILES:
+            # transfer models' predictions on the other datasets go out too (Phase 3, Step 4)
+            names = [*RUN_FILES, *sorted(n for n in arts if n.startswith("transfer_"))]
+            for name in names:
                 p = _path(s, project_id, arts[name]) if name in arts else None
                 if p is not None:
                     z.write(p, f"{folder}/{name}")
@@ -189,6 +191,7 @@ this package; nothing was typed by hand.
 | `manuscript_critique_log.json` | The manuscript critic's rounds and the problems it found. |
 | `runs.csv` | One row per run ({n_runs} runs): model, seed, dataset, code version, data hash, environment, timing and headline scores. |
 | `runs/<experiment>/predictions.csv` | Per-row test predictions (true label, predicted label, class probabilities). |
+| `runs/<experiment>/transfer_<dataset>.csv` | A transfer model's predictions on another dataset's test split. |
 | `runs/<experiment>/model_info.json` | Settings actually used, tuning result, timing, environment, feature importances. |
 | `runs/<experiment>/tuning.json` | The settings search (trials, best value) on the validation split. |
 | `trained_models.json` | The {n_models} saved trained models (main dataset) with their SHA-256; they are kept in the lab's artifact store and can be provided on request. |

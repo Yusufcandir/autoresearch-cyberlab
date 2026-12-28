@@ -129,10 +129,16 @@ def load_netflow(
         att = ch["Attack"].astype(str).str.strip()
         keep = rng.random(len(ch)) < att.map(rate).to_numpy()
         parts.append(ch.loc[keep])
-    df = pd.concat(parts, ignore_index=True)
+    df = pd.concat(parts)  # the index is the data row number in the file
+    df["row_id"] = df.index.to_numpy()
+    df = df.reset_index(drop=True)
     df["Class"] = (
         df["Attack"].astype(str).str.strip().map(lambda a: BENIGN if a.lower() == "benign" else a)
     )
+    # host identifiers are kept beside the data (never as features) for the host-overlap check
+    for c in IDENTIFIERS:
+        if c in df.columns:
+            df[f"meta:{c}"] = df[c].astype(str)
     dropped = [c for c in (*IDENTIFIERS, "Label", "Attack") if c in df.columns]
     df = df.drop(columns=dropped)
     in_file = int(sum(counts.values()))
@@ -161,11 +167,16 @@ def make_prepare(v: Variant) -> Any:
         split: SplitSpec | None = None,
         benign_cap: int | None = 400_000,
         class_cap: int | None = 400_000,
+        sample_seed: int | None = None,
+        out: Path | None = None,
     ) -> PreparedDataset:
+        """`sample_seed` (default: the split seed) fixes which rows the caps keep, so several
+        split seeds can divide the same rows; `out` writes the prepared copy elsewhere."""
         split = split or SplitSpec()
         if split.strategy in ("by_day", "official", "by_group"):
             raise DatasetBlocked([f"{v.display} has no days, groups or official partition"])
-        df, files, notes = load_netflow(v, root, benign_cap, class_cap, split.seed)
+        sample_seed = split.seed if sample_seed is None else sample_seed
+        df, files, notes = load_netflow(v, root, benign_cap, class_cap, sample_seed)
         return finalize(
             df,
             root=root,
@@ -176,7 +187,9 @@ def make_prepare(v: Variant) -> Any:
             group_column=None,
             benign_cap=benign_cap,
             class_cap=class_cap,
-            extra_notes=notes,
+            extra_notes={**notes, "sample_seed": sample_seed},
+            sample_seed=sample_seed,
+            out=out,
         )
 
     return prepare

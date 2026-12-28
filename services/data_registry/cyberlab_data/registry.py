@@ -260,7 +260,11 @@ def prepare_split(
         adapter.root(dataset_root), benign_cap, benign_cap, split.seed
     )
     b, files_b, notes_b = other.load(other.root(dataset_root), benign_cap, benign_cap, split.seed)
-    shared = sorted((set(a.columns) & set(b.columns)) - {"Class"})
+    shared = sorted(
+        c
+        for c in (set(a.columns) & set(b.columns)) - {"Class", "row_id"}
+        if not c.startswith("meta:")
+    )
     if len(shared) < 10:
         raise DatasetBlocked([f"only {len(shared)} shared features between the datasets"])
     a, b = a[[*shared, "Class"]].copy(), b[[*shared, "Class"]].copy()

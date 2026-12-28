@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from cyberlab_common.db import (
     ApprovalRecord,
+    AuditEvent,
     ManuscriptRecord,
     Project,
     ProtocolVersion,
@@ -117,6 +118,20 @@ def build_graph(ctx: LabContext, checkpointer: Any) -> Any:
 
         validate_drafted(ctx, pid, version)
         ctx.set_stage(pid, "awaiting_protocol_approval", "Proposed")
+        with ctx.db.session() as s:  # the wait itself is on the record (once per version)
+            seen = s.scalars(
+                select(AuditEvent).where(
+                    AuditEvent.project_id == pid, AuditEvent.action == "protocol.awaiting_approval"
+                )
+            )
+            if not any((e.detail or {}).get("version") == version for e in seen):
+                audit(
+                    s,
+                    "orchestrator",
+                    "protocol.awaiting_approval",
+                    pid,
+                    {"version": version, "sha256": state["protocol_sha256"]},
+                )
         answer = interrupt(
             {
                 "gate": "A",
