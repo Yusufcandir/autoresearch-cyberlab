@@ -149,27 +149,58 @@ class Broker:
         key = f"{manifest.project_id}:{manifest.protocol_sha256[:16]}:{manifest.experiment_id}"
         existing = s.scalar(select(JobRecord).where(JobRecord.idempotency_key == key))
         if existing is not None:
+            # refused for lack of approval earlier, approved since: the same job may run now
+            if (
+                existing.state == "blocked"
+                and (existing.failure_reason or "").startswith("APPROVAL_MISSING")
+                and _protocol_approval(s, manifest) is None
+            ):
+                existing.state, existing.failure_reason = "queued", None
+                audit(
+                    s,
+                    actor,
+                    "job.submitted",
+                    manifest.project_id,
+                    {
+                        "job_id": existing.id,
+                        "experiment_id": manifest.experiment_id,
+                        "after_approval": True,
+                    },
+                )
             return existing
         decision = decide(
             ExecutionRequest("run_experiment_template", manifest.risk_tier), self.settings
         )
-        state = "queued" if decision.allowed else "blocked"
+        approval = _protocol_approval(s, manifest)
+        state = "queued" if decision.allowed and approval is None else "blocked"
         job = JobRecord(
             project_id=manifest.project_id,
             experiment_id=manifest.experiment_id,
             idempotency_key=key,
             manifest=manifest.model_dump(mode="json"),
             state=state,
-            failure_reason=None if decision.allowed else decision.code + ": " + decision.reason,
+            failure_reason=None
+            if state == "queued"
+            else (approval or decision.code + ": " + decision.reason),
         )
         s.add(job)
         s.flush()
+        action = (
+            "security.policy_denied"
+            if not decision.allowed
+            else ("security.approval_missing" if approval else "job.submitted")
+        )
         audit(
             s,
             actor,
-            "job.submitted" if decision.allowed else "security.policy_denied",
+            action,
             manifest.project_id,
-            {"job_id": job.id, "experiment_id": manifest.experiment_id, "decision": decision.code},
+            {
+                "job_id": job.id,
+                "experiment_id": manifest.experiment_id,
+                "decision": decision.code,
+                **({"reason": approval} if approval else {}),
+            },
         )
         return job
 
@@ -524,6 +555,32 @@ class Broker:
         if self.settings.mlflow_tracking_uri and receipt.get("status") == "succeeded":
             _log_mlflow(self.settings.mlflow_tracking_uri, manifest, metrics, info, out)
         shutil.rmtree(out, ignore_errors=True)
+
+
+def _protocol_approval(s: Session, manifest: ExperimentManifest) -> str | None:
+    """None when the PI approved exactly this protocol version and hash at gate A (the latest
+    decision on it), else the reason the job may not run. Enforced here as well as in the
+    workflow, so no caller can start training without approval."""
+    from cyberlab_common.db import ApprovalRecord
+    from cyberlab_schemas import ApprovalGate
+
+    rec = s.scalar(
+        select(ApprovalRecord)
+        .where(
+            ApprovalRecord.project_id == manifest.project_id,
+            ApprovalRecord.gate == ApprovalGate.A_PROTOCOL.value,
+            ApprovalRecord.subject_version == manifest.protocol_version,
+            ApprovalRecord.subject_sha256 == manifest.protocol_sha256,
+        )
+        .order_by(ApprovalRecord.created_at.desc())
+    )
+    if rec is not None and rec.decision == "approved":
+        return None
+    return (
+        f"APPROVAL_MISSING: protocol v{manifest.protocol_version} "
+        f"({manifest.protocol_sha256[:12]}) has no PI approval"
+        + (f" (latest decision: {rec.decision})" if rec is not None else "")
+    )
 
 
 def _error_text(out: Path, returncode: int | None) -> str:

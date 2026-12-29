@@ -1,0 +1,134 @@
+"""`cyberlab verify ...`: the Phase 3 verification steps, one sub-command each.
+
+Every command writes only under --out (default var/verification); the study's own outputs and
+prepared datasets are read, never changed. See HANDOVER.md for the order to run them in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+NETFLOW = ["nf_unsw_nb15_v2", "nf_ton_iot_v2", "nf_cse_cic_ids2018_v2", "nf_bot_iot_v2"]
+
+
+def _root(args: argparse.Namespace) -> Path:
+    if args.datasets:
+        return Path(args.datasets)
+    from cyberlab_common.config import Settings
+
+    return Settings().dataset_root
+
+
+def _show(result: Any, out: Path) -> int:
+    text = json.dumps(result, indent=2, default=str)
+    print(text if len(text) < 4000 else text[:4000] + "\n... (full output in the files below)")
+    print(f"\nwritten to {out}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    from cyberlab_verify import agent_tests, claims, data_audit, experiments, reproduce
+
+    parser = argparse.ArgumentParser(prog="cyberlab verify", description=__doc__)
+    parser.add_argument("--out", default="var/verification", help="output folder")
+    parser.add_argument("--datasets", default=None, help="datasets root (default from .env)")
+    sub = parser.add_subparsers(dest="step", required=True)
+
+    p = sub.add_parser("freeze", help="1.1 copy a reproducibility package read-only + manifest")
+    p.add_argument("package", help="the study's reproducibility .zip (or its folder)")
+    p = sub.add_parser("ledger", help="1.2 every job, tuning trial and evaluation")
+    p.add_argument("package", help="the frozen package folder (OUT/original)")
+    p = sub.add_parser("rescore", help="1.3 recompute a mean score from saved predictions")
+    p.add_argument("package")
+    p.add_argument("--model", default="p2-lightgbm")
+    p.add_argument("--dataset", default=None)
+    p = sub.add_parser("rerun", help="1.4 retrain one seed and compare against a tolerance")
+    p.add_argument("package")
+    p.add_argument("--experiment", default="p2-lightgbm-s42")
+    p.add_argument("--tolerance", type=float, default=0.005)
+    p.add_argument("--allow-different-data", action="store_true")
+    p = sub.add_parser("data", help="2 account for every row and class of a dataset")
+    p.add_argument("--dataset", default="nf_unsw_nb15_v2")
+    p.add_argument("--benign-cap", type=int, default=None)
+    p.add_argument("--class-cap", type=int, default=None)
+    p = sub.add_parser("splits", help="3 repeat the main comparison on new splits")
+    p.add_argument("--dataset", default="nf_unsw_nb15_v2")
+    p.add_argument("--model", default="lightgbm")
+    p.add_argument("--trials", type=int, default=20)
+    p = sub.add_parser("transfer", help="4 rebuild the transfer matrix with saved predictions")
+    p.add_argument("--datasets-list", nargs="+", default=NETFLOW)
+    p.add_argument("--tuned", action="store_true", help="tune on each source's validation split")
+    p.add_argument("--drop", nargs="*", default=[], help="features to leave out")
+    p.add_argument("--label", default="transfer_matrix")
+    p = sub.add_parser("difficult", help="5 shift and error analysis of one difficult transfer")
+    p.add_argument("--source", default="nf_unsw_nb15_v2")
+    p.add_argument("--target", default="nf_ton_iot_v2")
+    p.add_argument("--datasets-list", nargs="+", default=NETFLOW)
+    p = sub.add_parser("agent-tests", help="6 run the five agent tests and append to the log")
+    p.add_argument("--note", default="")
+    p.add_argument("--with-llm", action="store_true", help="also 6.3 (uses the local model)")
+    p = sub.add_parser("claims", help="7 evidence table and checks of every format")
+    p.add_argument("package")
+    p.add_argument("--manuscript", default=None, help="a newer manuscript .md to check instead")
+
+    args = parser.parse_args(argv)
+    out = Path(args.out)
+    if args.step == "freeze":
+        return _show(reproduce.freeze(Path(args.package), out, _root(args)), out)
+    if args.step == "ledger":
+        r = reproduce.ledger(Path(args.package))
+        reproduce.write_json(out / "run_ledger.json", r)
+        return _show({k: v for k, v in r.items() if k not in ("jobs", "evaluations")}, out)
+    if args.step == "rescore":
+        r = reproduce.rescore(Path(args.package), args.model, args.dataset)
+        reproduce.write_json(out / f"rescore_{args.model}.json", r)
+        return _show(r, out)
+    if args.step == "rerun":
+        r = reproduce.rerun(
+            Path(args.package),
+            args.experiment,
+            args.tolerance,
+            out,
+            _root(args),
+            args.allow_different_data,
+        )
+        return _show(r, out)
+    if args.step == "data":
+        r = data_audit.account(args.dataset, _root(args), out, args.benign_cap, args.class_cap)
+        return _show({k: r[k] for k in ("dataset", "rebuilt_matches_original", "flags")}, out)
+    if args.step == "splits":
+        r = experiments.repeated_splits(
+            args.dataset, _root(args), out, args.model, trials=args.trials
+        )
+        return _show({k: v for k, v in r.items() if k != "splits"}, out)
+    if args.step == "transfer":
+        r = experiments.transfer_matrix(
+            args.datasets_list,
+            _root(args),
+            out,
+            tuned=args.tuned,
+            drop=tuple(args.drop),
+            label=args.label,
+        )
+        return _show(r["transfer_gaps_macro_f1"], out)
+    if args.step == "difficult":
+        r = experiments.difficult_transfer(
+            args.source, args.target, args.datasets_list, _root(args), out
+        )
+        return _show({k: v for k, v in r.items() if k != "cell"}, out)
+    if args.step == "agent-tests":
+        rows = agent_tests.run(out / "agent_tests", args.note, args.with_llm)
+        return _show([{k: r[k] for k in ("case", "outcome")} for r in rows], out / "agent_tests")
+    if args.step == "claims":
+        pkg = Path(args.package)
+        ms = Path(args.manuscript) if args.manuscript else None
+        r = claims.evidence_table(pkg, out / "claims", ms)
+        ms = ms or pkg / r["manuscript"]
+        made = claims.export_formats(ms, out / "claims" / "formats")
+        check = claims.format_check(ms, out / "claims" / "formats")
+        reproduce.write_json(out / "claims" / "format_check.json", {"made": made, **check})
+        return _show({"by_result": r["by_result"], "formats": made}, out / "claims")
+    return 2

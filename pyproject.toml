@@ -70,6 +70,7 @@ packages = [
     "plugins/audio_multimodal/cyberlab_audio",
     "plugins/graph_policy/cyberlab_graph",
     "plugins/code_artifact/cyberlab_code",
+    "services/verification/cyberlab_verify",
 ]
 
 [tool.ruff]

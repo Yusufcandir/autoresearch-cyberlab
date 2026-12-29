@@ -147,12 +147,21 @@ def finalize(
     benign_cap: int | None,
     class_cap: int | None,
     extra_notes: dict[str, Any] | None = None,
+    sample_seed: int | None = None,
+    out: Path | None = None,
 ) -> PreparedDataset:
-    """Numeric cleaning, de-duplication, label-conflict removal, caps, split, gate, manifest."""
+    """Numeric cleaning, de-duplication, label-conflict removal, caps, split, gate, manifest.
+
+    `row_id` (the row's position in the source, added when the adapter gives none) and
+    `meta:*` columns (e.g. host addresses) are carried to clean.parquet but are never features.
+    `sample_seed` seeds the class caps (default: the split seed, as before)."""
     n_raw = len(df)
     audit = PreprocessingAudit(list((extra_notes or {}).get("pre_stages", [])))
     audit.start(df)
-    meta = {"Class", *([group_column] if group_column else [])}
+    if "row_id" not in df.columns:
+        df["row_id"] = np.arange(len(df))
+    carried = ["row_id", *(c for c in df.columns if str(c).startswith("meta:"))]
+    meta = {"Class", *carried, *([group_column] if group_column else [])}
     features = [c for c in df.columns if c not in meta]
     # text features (modality 'text') are named 'text:<column>' and kept as strings
     text = [c for c in features if c.startswith("text:")]
@@ -200,7 +209,7 @@ def finalize(
         df, df.loc[~conflict_mask], "conflicting labels", "identical features with different labels"
     )
 
-    rng = np.random.default_rng(split.seed)
+    rng = np.random.default_rng(split.seed if sample_seed is None else sample_seed)
     caps: list[pd.DataFrame] = []
     for cls, g in df.groupby("Class"):
         cap = benign_cap if cls == BENIGN else class_cap
@@ -213,6 +222,8 @@ def finalize(
         "class down-sampling",
         f"seeded cap per class (BENIGN {benign_cap}, others {class_cap})",
     )
+    if sample_seed is not None and sample_seed != split.seed:
+        rng = np.random.default_rng(split.seed)  # same rows, a different division of them
     df["split"] = assign_split(df, split, rng)
 
     reasons: list[str] = []
@@ -236,9 +247,9 @@ def finalize(
     elif missing:
         reasons.append(f"classes absent from test split: {missing}")
 
-    out = prepared_dir_for(root, split)
+    out = out or prepared_dir_for(root, split)
     out.mkdir(parents=True, exist_ok=True)
-    keep = [*features, "Class", *([group_column] if group_column else []), "split"]
+    keep = [*features, "Class", *([group_column] if group_column else []), *carried, "split"]
     df[keep].to_parquet(out / "clean.parquet", index=False)
     manifest = DatasetManifest(
         dataset_id=dataset_id,
