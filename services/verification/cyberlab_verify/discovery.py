@@ -477,23 +477,38 @@ def code_verdicts(ev: dict[str, Any]) -> dict[str, str]:
 
 
 def _numbers(text: str) -> set[str]:
-    return set(re.findall(r"-?\d+\.\d+", text))
+    """Decimals and whole numbers of two or more digits (TTL values, row counts)."""
+    return set(re.findall(r"-?\d+\.\d+|(?<![\d.])\d{2,}(?![\d.])", text))
+
+
+def disagreements(answer: dict[str, Any], verdicts: dict[str, str]) -> dict[str, str]:
+    """Explanations whose status differs from the code's verdict label (text before ':')."""
+    out = {}
+    for e in answer.get("explanations", []):
+        key = str(e.get("id", "")).upper()[:1]
+        if key in verdicts and ":" in verdicts[key]:
+            code = verdicts[key].split(":")[0].strip()
+            if str(e.get("status", "")).strip().lower() != code.lower():
+                out[key] = f"model: {e.get('status')}; code: {code}"
+    return out
 
 
 def check_llm(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
     """Structural checks and a number check: every decimal the model cites must occur in the
     evidence (rounded to 2-4 places); anything else is flagged, not trusted."""
     ev_nums = set()
-    for n in _numbers(json.dumps(evidence)):
+    for n in _numbers(json.dumps(evidence, ensure_ascii=False)):
         x = float(n)
         ev_nums |= {f"{x:.{d}f}" for d in (2, 3, 4)} | {n}
+        if x.is_integer():
+            ev_nums.add(str(int(x)))
     exps = answer.get("explanations") or []
     missing = [
         e.get("id", "?")
         for e in exps
         if not all(e.get(k) for k in ("predicts", "weakened_by", "status"))
     ]
-    cited = _numbers(json.dumps(answer))
+    cited = _numbers(json.dumps(answer, ensure_ascii=False))
     unverified = sorted(n for n in cited if n not in ev_nums)
     ids = {str(e.get("id", "")).upper()[:1] for e in exps}
     return {
@@ -580,13 +595,7 @@ def _ask_llm(ev: dict[str, Any], verdicts: dict[str, str], out: Path) -> dict[st
         return {"error": str(exc)}
     check = check_llm(ans, ev)
     model = f"{settings.ollama_model} (local)"
-    disagree = {
-        e.get("id"): e.get("status")
-        for e in ans.get("explanations", [])
-        if str(e.get("id", "")).upper()[:1] in verdicts
-        and str(e.get("status", "")).split(":")[0].strip()
-        not in verdicts[str(e.get("id", "")).upper()[:1]]
-    }
+    disagree = disagreements(ans, verdicts)
     log(
         out,
         "16.1",
