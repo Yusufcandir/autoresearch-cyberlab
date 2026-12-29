@@ -98,6 +98,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--reason", required=True)
     p = sub.add_parser("launch", help="17.2 submit through the broker (blocked unless approved)")
     p.add_argument("--version", type=int, required=True)
+    p = sub.add_parser("run", help="18-19 run the approved H1 experiment (refused otherwise)")
+    p.add_argument("--version", type=int, required=True)
+    p.add_argument("--package", required=True, help="the frozen study package (OUT/original)")
+    p = sub.add_parser("record", help="20 research record and one recommendation")
+    p.add_argument("--version", type=int, required=True)
 
     args = parser.parse_args(argv)
     out = Path(args.out)
@@ -172,6 +177,14 @@ def main(argv: list[str] | None = None) -> int:
             sources=tuple(args.sources or literature_search.SOURCES),
         )
         return _show(r, out / "literature")
+    if args.step in {"run", "record"}:
+        from cyberlab_verify import discovery_run
+
+        if args.step == "run":
+            r = discovery_run.run(out, args.version, _root(args), Path(args.package))
+            return _show({"fits": r["fits"], "stopped": r["stopped"], "outcome": r["outcome"]}, out)
+        r = discovery_run.record(out, args.version)
+        return _show(r["recommendation"], out)
     if args.step in {"trigger", "explain", "protocol", "decide", "launch"}:
         from cyberlab_verify import discovery
 

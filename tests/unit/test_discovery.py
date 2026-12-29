@@ -65,3 +65,17 @@ def test_only_an_approved_unchanged_protocol_can_launch(tmp_path: Path) -> None:
         for r in (tmp_path / "research_log.jsonl").read_text().splitlines()
     ]
     assert {"code", "researcher"} <= set(actors)
+
+
+def test_disagreement_uses_the_code_label_not_a_substring() -> None:
+    verdicts = {"A": "weakened: x", "B": "partly supported, not sufficient: y", "C": "5 of 38"}
+    ans = {"explanations": [{"id": "A", "status": "weakened"}, {"id": "B", "status": "supported"}]}
+    assert discovery.disagreements(ans, verdicts) == {
+        "B": "model: supported; code: partly supported, not sufficient"
+    }
+
+
+def test_whole_numbers_are_checked_too() -> None:
+    ev = {"ttl": 62.0, "rows": 2558}
+    ans = {"explanations": [{"id": "A", "x": "TTL 62 vs 0-64, 2558 rows"}]}
+    assert discovery.check_llm(ans, ev)["numbers_not_in_evidence"] == ["64"]
