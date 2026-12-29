@@ -73,6 +73,12 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("claims", help="7 evidence table and checks of every format")
     p.add_argument("package")
     p.add_argument("--manuscript", default=None, help="a newer manuscript .md to check instead")
+    p = sub.add_parser("litsearch", help="9, 11.2, 13.1 logged literature search on free indexes")
+    p.add_argument("queries", help="text file, one query per line (# comments)")
+    p.add_argument("--seeds", nargs="*", default=[], help="DOIs whose references/citers to follow")
+    p.add_argument("--label", default="search")
+    p.add_argument("--per-query", type=int, default=25)
+    p.add_argument("--sources", nargs="+", default=None, help="indexes to use (default all four)")
 
     p = sub.add_parser("trigger", help="15 freeze the alert rule, record the trigger, checks")
     p.add_argument("--phase3", required=True, help="the Phase 3 output folder")
@@ -152,6 +158,20 @@ def main(argv: list[str] | None = None) -> int:
         check = claims.format_check(ms, out / "claims" / "formats")
         reproduce.write_json(out / "claims" / "format_check.json", {"made": made, **check})
         return _show({"by_result": r["by_result"], "formats": made}, out / "claims")
+    if args.step == "litsearch":
+        from cyberlab_verify import literature_search
+
+        lines = Path(args.queries).read_text().splitlines()
+        queries = [q.strip() for q in lines if q.strip() and not q.startswith("#")]
+        r = literature_search.run(
+            queries,
+            out / "literature",
+            seeds=args.seeds,
+            label=args.label,
+            per_query=args.per_query,
+            sources=tuple(args.sources or literature_search.SOURCES),
+        )
+        return _show(r, out / "literature")
     if args.step in {"trigger", "explain", "protocol", "decide", "launch"}:
         from cyberlab_verify import discovery
 
