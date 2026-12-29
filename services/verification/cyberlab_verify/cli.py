@@ -74,6 +74,25 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("package")
     p.add_argument("--manuscript", default=None, help="a newer manuscript .md to check instead")
 
+    p = sub.add_parser("trigger", help="15 freeze the alert rule, record the trigger, checks")
+    p.add_argument("--phase3", required=True, help="the Phase 3 output folder")
+    p.add_argument("--package", required=True, help="the frozen study package (OUT/original)")
+    p.add_argument("--no-data", action="store_true", help="skip checks that read the datasets")
+    p = sub.add_parser("explain", help="16 evidence for each explanation, local model's view")
+    p.add_argument("--phase3", required=True)
+    p.add_argument("--evidence-map", default=None, help="Phase 4 evidence_map.csv")
+    p.add_argument("--with-llm", action="store_true", help="ask the local model (never paid)")
+    p.add_argument("--no-data", action="store_true")
+    p = sub.add_parser("protocol", help="17.1 register the one-page protocol at gate A")
+    p.add_argument("--variant", default="proposed", choices=["proposed", "select-on-all"])
+    p = sub.add_parser("decide", help="17.2 record the researcher's decision on a protocol")
+    p.add_argument("--version", type=int, required=True)
+    p.add_argument("--decision", required=True, choices=["approved", "rejected", "revise"])
+    p.add_argument("--by", required=True, help="who decided")
+    p.add_argument("--reason", required=True)
+    p = sub.add_parser("launch", help="17.2 submit through the broker (blocked unless approved)")
+    p.add_argument("--version", type=int, required=True)
+
     args = parser.parse_args(argv)
     out = Path(args.out)
     if args.step == "freeze":
@@ -133,4 +152,22 @@ def main(argv: list[str] | None = None) -> int:
         check = claims.format_check(ms, out / "claims" / "formats")
         reproduce.write_json(out / "claims" / "format_check.json", {"made": made, **check})
         return _show({"by_result": r["by_result"], "formats": made}, out / "claims")
+    if args.step in {"trigger", "explain", "protocol", "decide", "launch"}:
+        from cyberlab_verify import discovery
+
+        root = None if getattr(args, "no_data", False) else _root(args)
+        if args.step == "trigger":
+            r = discovery.trigger(Path(args.phase3), Path(args.package), out, root)
+            return _show({k: r[k] for k in ("checks_failed", "action", "alert_now")}, out)
+        if args.step == "explain":
+            em = Path(args.evidence_map) if args.evidence_map else None
+            r = discovery.explain(Path(args.phase3), out, root, args.with_llm, em)
+            return _show(r["code_verdicts"], out)
+        if args.step == "protocol":
+            return _show(discovery.register_protocol(out, discovery.h1_protocol(args.variant)), out)
+        if args.step == "decide":
+            return _show(
+                discovery.decide(out, args.version, args.decision, args.by, args.reason), out
+            )
+        return _show(discovery.launch(out, args.version), out)
     return 2
