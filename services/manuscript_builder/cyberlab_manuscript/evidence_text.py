@@ -515,12 +515,21 @@ def ablation_text(analysis: dict[str, Any]) -> str:
             if {"low", "high"} <= set(eff)
             else ""
         )
+        one_sided = "one-sided" in str((x.get("test") or {}).get("method", ""))
+        spans_zero = {"low", "high"} <= set(eff) and eff["low"] <= 0 <= eff["high"]
+        if x.get("significant") and spans_zero:
+            # the test and the interval disagree: report both and say the size is uncertain
+            verdict = (
+                "significant by the permutation test, but the interval includes zero, so the "
+                "size of the loss, and whether there is one, remains uncertain."
+            )
+        else:
+            verdict = "a significant loss." if x.get("significant") else "not a significant loss."
         sents.append(
             f"Removing {_and(x['dropped']) or 'the listed features'} from {pretty(x['base'])} "
             f"changed {_metric(x['metric'])} from {x['base_mean']:.4f} to "
             f"{x['ablated_mean']:.4f} (difference {x['base_mean'] - x['ablated_mean']:+.4f}{ci}; "
-            f"Holm-adjusted {_p(x['p_holm'])}), "
-            + ("a significant loss." if x.get("significant") else "not a significant loss.")
+            f"Holm-adjusted{' one-sided' if one_sided else ''} {_p(x['p_holm'])}), " + verdict
         )
     return " ".join(sents)
 

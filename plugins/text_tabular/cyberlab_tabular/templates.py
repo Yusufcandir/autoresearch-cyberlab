@@ -602,8 +602,10 @@ def run_experiment(
     prepared_dir: Path,
     out_dir: Path,
     targets: dict[str, Path] | None = None,
+    explain: bool = True,
 ) -> dict[str, Any]:
     """Train one model and write predictions.csv, model_info.json. Returns run metadata.
+    `explain=False` skips the permutation and SHAP explanations (verification reruns).
     With `targets` (generalization runs) the model is trained on the features every dataset
     shares and also predicts each target dataset's test split (transfer_<dataset>.csv)."""
     tmpl = manifest.model.template
@@ -719,7 +721,8 @@ def run_experiment(
         info["transfer_targets"] = sorted(targets)
         info["shared_features"] = len(shared or [])
     if (
-        not targets
+        explain
+        and not targets
         and len(x_test.columns) <= 300
         and not any(str(c).startswith("text:") for c in x_test.columns)
     ):
