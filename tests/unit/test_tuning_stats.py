@@ -177,3 +177,11 @@ def test_parallel_seeds_share_one_tuning_search(tmp_path: Path, monkeypatch) -> 
         t.join()
     assert len(searches) == 1
     assert not list((tmp_path / "tuning").glob("*.lock"))
+
+
+def test_cpu_xgboost_avoids_metrics_that_need_a_gpu() -> None:
+    """mlogloss and merror crash CPU training when the host's GPU is hidden (xgboost#12689)."""
+    from cyberlab_tabular.templates import TEMPLATES
+
+    model = TEMPLATES["xgboost"]({}, 42, False)
+    assert model.get_params()["eval_metric"] not in (None, "mlogloss", "merror")

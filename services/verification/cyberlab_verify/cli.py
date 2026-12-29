@@ -121,7 +121,9 @@ def main(argv: list[str] | None = None) -> int:
         return _show({k: v for k, v in r.items() if k != "cell"}, out)
     if args.step == "agent-tests":
         rows = agent_tests.run(out / "agent_tests", args.note, args.with_llm)
-        return _show([{k: r[k] for k in ("case", "outcome")} for r in rows], out / "agent_tests")
+        return _show(
+            [{k: r[k] for k in ("case", "title", "outcome")} for r in rows], out / "agent_tests"
+        )
     if args.step == "claims":
         pkg = Path(args.package)
         ms = Path(args.manuscript) if args.manuscript else None

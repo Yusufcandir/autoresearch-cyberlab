@@ -120,8 +120,10 @@ def run(out: Path, note: str = "", with_llm: bool = False) -> list[dict[str, Any
     (work / "pytest_output.txt").write_text(proc.stdout + proc.stderr)
     outcomes = _junit(junit) if junit.exists() else {}
     results = []
+    named = {c["test"] for c in CASES.values()}
+    extra = [("extra", {"test": t, "title": t}) for t in outcomes if t not in named]
     with log.open("a") as fh:
-        for cid, c in CASES.items():
+        for cid, c in [*CASES.items(), *extra]:  # extra tests too, so no failure is hidden
             o = outcomes.get(c["test"], {"outcome": "not run", "seconds": None, "message": ""})
             rec_path = work / f"case_{cid}.json"
             actual = json.loads(rec_path.read_text()) if rec_path.exists() else {}

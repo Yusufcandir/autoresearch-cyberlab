@@ -157,7 +157,9 @@ def _xgb(p: dict[str, Any], seed: int, gpu: bool) -> Any:
         device="cuda" if gpu else "cpu",
         random_state=seed,
         n_jobs=_N_JOBS,
-        eval_metric="mlogloss",
+        # never evaluated (no eval_set); mlogloss and merror crash CPU training on a GPU host whose
+        # GPU is hidden from the job (dmlc/xgboost#12689)
+        eval_metric="logloss",
     )
 
 

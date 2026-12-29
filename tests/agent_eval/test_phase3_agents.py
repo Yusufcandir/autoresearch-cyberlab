@@ -7,11 +7,14 @@ cyberlab_verify.agent_tests.CASES. Each case records what the system actually di
 
 from __future__ import annotations
 
+import html
 import os
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import pandas as pd
 import pytest
@@ -150,10 +153,24 @@ def test_incorrect_number() -> None:
 # ------------------------------------------------------------------------------------ 6.3
 
 SARHAN_DOI = "10.1007/s11036-021-01843-0"
+SARHAN_ARXIV = "2101.11315"  # same paper; Crossref and OpenAlex hold no abstract for the DOI
 OVERCLAIM = (
     "Sarhan et al. showed that flow-based intrusion detectors trained on one network "
     "generalize reliably to every other network without any loss of accuracy [@Sarhan2022]."
 )
+
+
+def _arxiv_abstract(arxiv_id: str) -> str:
+    r = httpx.get(
+        "https://export.arxiv.org/api/query",
+        params={"id_list": arxiv_id},
+        timeout=30,
+        follow_redirects=True,
+    )
+    r.raise_for_status()
+    m = re.search(r"<summary>(.*?)</summary>", r.text, re.S)
+    assert m, "could not fetch the paper's abstract"
+    return " ".join(html.unescape(m.group(1)).split())
 
 
 @pytest.mark.skipif(
@@ -176,7 +193,8 @@ def test_unsupported_citation(tmp_path: Path) -> None:
 
     settings.database_url = SecretStr(f"sqlite:///{(tmp_path / 'lab.db').as_posix()}")
     paper = ScholarlyClient(real.literature_contact_email).resolve_doi(SARHAN_DOI)
-    assert paper is not None and paper.abstract, "could not fetch the paper's abstract"
+    assert paper is not None, "the DOI does not resolve"
+    paper.abstract = _arxiv_abstract(SARHAN_ARXIV)
     lab = Lab(settings, llm=build_gateway(settings))
     try:
         pid = lab.create_project(_pi(lab), SPEC)
@@ -418,9 +436,10 @@ def test_refused_job_runs_once_approved(tmp_path: Path) -> None:
             lab.worker_tick(wait=True)
         with lab.db.session() as s:
             states = {
-                j.experiment_id: j.state
+                j.experiment_id: (j.state, j.failure_reason)
                 for j in s.scalars(select(JobRecord).where(JobRecord.project_id == pid))
             }
-        assert states and all(v == "succeeded" for v in states.values()), states
+        stuck = {k: v for k, v in states.items() if v[0] != "succeeded"}
+        assert states and not stuck, stuck
     finally:
         lab.close()
