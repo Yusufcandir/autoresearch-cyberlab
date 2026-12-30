@@ -109,6 +109,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--evidence-map", required=True, help="Phase 4 evidence_map.csv")
     p.add_argument("--hidden", required=True, help="network kept from the model for the main test")
     p.add_argument("--steps", type=int, default=30, help="most turns the model may take")
+    p = sub.add_parser("revise", help="17.2 send a proposal back; the model answers with a new one")
+    p.add_argument("--phase3", required=True, help="the Phase 3 output folder")
+    p.add_argument("--evidence-map", required=True, help="Phase 4 evidence_map.csv")
+    p.add_argument("--version", type=int, required=True)
+    p.add_argument("--by", required=True, help="who sends it back")
+    p.add_argument("--reason", required=True, help="what to fix; the model reads this")
     p = sub.add_parser("ai-run", help="18-19 run the model's approved experiment")
     p.add_argument("--version", type=int, required=True)
     p = sub.add_parser(
@@ -202,6 +208,19 @@ def main(argv: list[str] | None = None) -> int:
 
         r = discovery_agent.investigate(
             Path(args.phase3), out, _root(args), Path(args.evidence_map), args.hidden, args.steps
+        )
+        return _show(r, out)
+    if args.step == "revise":
+        from cyberlab_verify import discovery_agent
+
+        r = discovery_agent.revise(
+            Path(args.phase3),
+            out,
+            _root(args),
+            Path(args.evidence_map),
+            args.version,
+            args.by,
+            args.reason,
         )
         return _show(r, out)
     if args.step == "ai-run":
