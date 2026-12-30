@@ -175,10 +175,10 @@ def duplicate_share(train: pd.DataFrame, test: pd.DataFrame, feats: list[str]) -
 # ----------------------------------------------------------------------------- Step 18
 
 
-def _gate(out: Path, version: int) -> dict[str, Any]:
+def _gate(out: Path, version: int, experiment_id: str = "h1-direction-agreement") -> dict[str, Any]:
     from cyberlab_verify.discovery import launch
 
-    res = launch(out, version)
+    res = launch(out, version, experiment_id)
     if res["state"] != "queued":
         raise PermissionError(f"protocol v{version} cannot run: {res['gate']}")
     return res

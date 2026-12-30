@@ -104,6 +104,18 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("record", help="20 research record and one recommendation")
     p.add_argument("--version", type=int, required=True)
 
+    p = sub.add_parser("investigate", help="15-17 the local model finds and proposes a test")
+    p.add_argument("--phase3", required=True, help="the Phase 3 output folder")
+    p.add_argument("--evidence-map", required=True, help="Phase 4 evidence_map.csv")
+    p.add_argument("--hidden", required=True, help="network kept from the model for the main test")
+    p.add_argument("--steps", type=int, default=30, help="most turns the model may take")
+    p = sub.add_parser("ai-run", help="18-19 run the model's approved experiment")
+    p.add_argument("--version", type=int, required=True)
+    p = sub.add_parser(
+        "conclude", help="19-20 the model reads its result and recommends one action"
+    )
+    p.add_argument("--version", type=int, required=True)
+
     args = parser.parse_args(argv)
     out = Path(args.out)
     if args.step == "freeze":
@@ -185,6 +197,22 @@ def main(argv: list[str] | None = None) -> int:
             return _show({"fits": r["fits"], "stopped": r["stopped"], "outcome": r["outcome"]}, out)
         r = discovery_run.record(out, args.version)
         return _show(r["recommendation"], out)
+    if args.step == "investigate":
+        from cyberlab_verify import discovery_agent
+
+        r = discovery_agent.investigate(
+            Path(args.phase3), out, _root(args), Path(args.evidence_map), args.hidden, args.steps
+        )
+        return _show(r, out)
+    if args.step == "ai-run":
+        from cyberlab_verify import ai_experiment
+
+        r = ai_experiment.run(out, args.version, _root(args))
+        return _show({"fits": r["fits"], "stopped": r["stopped"], "outcome": r["outcome"]}, out)
+    if args.step == "conclude":
+        from cyberlab_verify import discovery_agent
+
+        return _show(discovery_agent.conclude(out, args.version), out)
     if args.step in {"trigger", "explain", "protocol", "decide", "launch"}:
         from cyberlab_verify import discovery
 
