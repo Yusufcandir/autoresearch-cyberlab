@@ -134,7 +134,11 @@ def test_whole_loop_from_question_to_recommendation(
         "conclusion": "c", "status": "uncertain", "unexpected": "u", "remaining_uncertainty": "r",
         "action": "new_test", "reason": "x", "next_question": "q",
     }  # fmt: skip
-    _script(monkeypatch, [{**good, "conclusion": "it rose by 0.98765"}, good])
+    odd = {**good, "conclusion": "it rose by 0.98765"}
+    _script(monkeypatch, [odd] * 3)
+    doc = discovery_agent.conclude(lab / "o", 1)
+    assert doc["conclusion_by_model"] and doc["numbers_code_could_not_find"] == ["0.98765"]
+    _script(monkeypatch, [{**good, "action": "party"}, odd, good])
     doc = discovery_agent.conclude(lab / "o", 1)
     assert doc["conclusion_by_model"] == good and doc["decisions_by_actor"]["researcher"]
     with pytest.raises(FileExistsError):
@@ -174,12 +178,18 @@ def test_one_broken_reply_is_survived_and_three_stop_the_loop(
     assert _go(lab)["turns"] == 2 and len(replies) == 1
 
 
-def test_names_and_ranges_are_not_mistaken_for_invented_numbers() -> None:
-    p = copy.deepcopy(PROPOSAL)
-    p["explanations"][0]["evidence_for"] = [{"id": "O1", "text": "UP_TO_128 on nb15: 0.41-0.52"}]
-    seen = {"O1": [0.41, 0.52], "O2": "paper"}
+def test_only_numbers_no_answer_shows_are_pointed_out() -> None:
+    seen = {"O1": [0.41, 0.52, 0.9445], "O12": "paper"}
     feats = [*FEATS, "UP_TO_128"]
-    assert discovery_agent.check_proposal(p, seen, feats, {"search_papers"}) == []
+
+    def odd(text: str) -> list[str]:
+        p = copy.deepcopy(PROPOSAL)
+        p["explanations"][0]["evidence_for"] = [{"id": "O1", "text": text}]
+        assert discovery_agent.check_proposal(p, seen | {"O2": ""}, feats, {"search_papers"}) == []
+        return discovery_agent.numbers_to_check(p, seen, feats)
+
+    assert odd("UP_TO_128 on nb15: 0.41-0.52, so 94.45% (O12)") == []
+    assert odd("AUC 0.77 in 2022") == ["0.77", "2022"]
 
 
 def test_tools_compute_from_the_visible_networks(lab: Path) -> None:
@@ -202,15 +212,8 @@ def test_a_proposal_needs_real_sources_and_a_runnable_change() -> None:
     assert problems(PROPOSAL) == ""
     assert "search for papers" in problems(PROPOSAL, set())
     p = copy.deepcopy(PROPOSAL)
-    p["explanations"][0]["evidence_for"] = [{"id": "O1", "text": "AUC 0.409"}]
-    assert problems(p) == ""
-    p["explanations"][0]["evidence_for"] = [{"id": "O2", "text": "40.91% (from O1)"}]
-    assert problems(p) == ""
-    p["explanations"][0]["evidence_for"] = [{"id": "O1", "text": "AUC 0.77"}]
-    assert "0.77" in problems(p)
     p["explanations"][0]["evidence_for"] = [{"id": "O9", "text": "x"}]
     assert "O9" in problems(p)
-    assert "0.88" in problems({**PROPOSAL, "surprise": "AUC 0.88 (O1)"})
     assert "two explanations" in problems({**PROPOSAL, "explanations": [_why("supported")]})
     assert "min_gain" in problems({**PROPOSAL, "min_gain": True})
 

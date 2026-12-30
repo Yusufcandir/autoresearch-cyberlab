@@ -96,7 +96,8 @@ You are a sceptical second researcher. A colleague proposes an experiment on why
 detectors fail on networks they were not trained on. You see the proposal and the answers it cites.
 1. Take every factual claim about the data, the results or the papers. Recompute it from the cited
    answer (add up rows, compare the two numbers) and judge it: "correct", "wrong" or "not_shown".
-   Saying that something was tested when no answer shows that test is "wrong".
+   Saying that something was tested when no answer shows that test is "wrong". Look hard at any
+   claim that uses a number listed under numbers_code_could_not_find.
 2. Then judge the idea. Does the evidence against each explanation really speak against it? Is
    anything striking in the answers ignored? Do the cited papers already settle it? Can the change
    test the hypothesis, and could the result come out against it?
@@ -215,7 +216,7 @@ class Tools:
         c = self._feat(feature)
         return {
             n: {
-                k: [_r(q) for q in g[c].quantile([0.1, 0.5, 0.9])]
+                k: {f"{q:.0%} quantile": _r(v) for q, v in g[c].quantile([0.1, 0.5, 0.9]).items()}
                 for k, g in (("benign", f[f._y == 0]), ("attack", f[f._y == 1]))
             }
             for n, f in self.train.items()
@@ -320,11 +321,6 @@ def check_proposal(
                 ref = i.get("id") if isinstance(i, dict) else None
                 if ref not in seen:
                     bad.append(f"explanation {name}: {side} cites {ref!r}, which is not an answer")
-                # a real number cited under the wrong id is for the reviewer to judge
-                elif wrong := unverified_numbers(i.get("text", ""), [seen, feats, NETWORKS]):
-                    bad.append(f"explanation {name}: {wrong} not in any answer")
-    if wrong := unverified_numbers([p.get("surprise"), p.get("novelty")], [seen, feats, NETWORKS]):
-        bad.append(f"surprise or novelty: {wrong} not in any answer")
     if "search_papers" not in tools_used:
         bad.append("search for papers for and against your explanations first")
     g = p.get("min_gain")
@@ -333,8 +329,16 @@ def check_proposal(
     return bad + check_change(p.get("change"), feats)
 
 
+def numbers_to_check(p: dict[str, Any], seen: dict[str, Any], feats: list[str]) -> list[str]:
+    """Numbers in the evidence that no answer shows. A hint for the reviewer and the researcher,
+    never a block: "90% of rows" may be the model's own correct sum, or invented."""
+    said = [p["surprise"], p["novelty"], [[i.get("text") for i in e[s]] for e in p["explanations"]
+            for s in SIDES]]  # fmt: skip
+    return unverified_numbers(said, [seen, feats, NETWORKS])
+
+
 def review(
-    ask: Callable[[str, str, str], Any], p: dict[str, Any], seen: dict[str, Any]
+    ask: Callable[[str, str, str], Any], p: dict[str, Any], seen: dict[str, Any], odd: list[str]
 ) -> dict[str, Any]:
     """The same local model in a second role, without the first one's reasoning."""
     cited = {i["id"] for e in p["explanations"] for s in SIDES for i in e[s]}
@@ -343,7 +347,10 @@ def review(
     r = ask(
         "discovery.review",
         REVIEW,
-        json.dumps({"proposal": p, "answers": answers}, ensure_ascii=False)[:60_000],
+        json.dumps(
+            {"proposal": p, "numbers_code_could_not_find": odd, "answers": answers},
+            ensure_ascii=False,
+        )[:60_000],
     )
     if (
         not isinstance(r, dict)
@@ -419,7 +426,8 @@ def investigate(
             used = {s["action"] for s in steps if "error" not in s["answer"]}
             problems = check_proposal(args, ok, tools.feats, used)
             if not problems:
-                problems = _reviewed(ask, args, ok, reviews, step["id"])
+                odd = numbers_to_check(args, ok, tools.feats)
+                problems = _reviewed(ask, args, ok, reviews, step["id"], odd)
                 log(out, "16.4", "llm", f"{model}, second role", f"review of {step['id']}: "
                     f"{len(problems)} points to fix", review=reviews[-1])  # fmt: skip
             step["answer"] = {"error": "not accepted", "fix": problems} if problems else "accepted"
@@ -469,6 +477,7 @@ def investigate(
             if c["verdict"] != "correct"
         ),
     ] or "none"
+    body["numbers_code_could_not_find"] = reviews[-1]["numbers_not_found"] or "none"
     reg = register_protocol(out, body)
     (out / "investigation.md").write_text(_md(proposal, steps, model, hidden))
     return {
@@ -487,15 +496,16 @@ def _reviewed(
     seen: dict[str, Any],
     reviews: list[dict[str, Any]],
     step: str,
+    odd: list[str],
 ) -> list[str]:
     """Points to fix. A claim judged wrong always blocks; other objections stop blocking after
     REVIEWS rounds and are shown to the researcher in the protocol."""
     try:
-        r = review(ask, p, seen)
+        r = review(ask, p, seen, odd)
     except Exception as exc:  # noqa: BLE001 - an unreviewed proposal is never accepted
-        reviews.append({"step": step, "error": str(exc)})
+        reviews.append({"step": step, "error": str(exc), "numbers_not_found": odd})
         return ["the review failed; propose again"]
-    reviews.append({"step": step, **r})
+    reviews.append({"step": step, **r, "numbers_not_found": odd})
     last = len(reviews) >= REVIEWS
     points = [
         f"{c.get('verdict')}: {c.get('claim')} ({c.get('id')}): {c.get('why')}"
@@ -568,7 +578,7 @@ def _md(p: dict[str, Any], steps: list[dict[str, Any]], model: str, hidden: str)
 # ----------------------------------------------------------------------------- Steps 19-20
 
 
-def check_conclusion(a: Any, shown: Any) -> list[str]:
+def check_conclusion(a: Any) -> list[str]:
     if not isinstance(a, dict):
         return ["reply with one JSON object"]
     need = ("conclusion", "unexpected", "remaining_uncertainty", "reason", "next_question")
@@ -577,8 +587,6 @@ def check_conclusion(a: Any, shown: Any) -> list[str]:
         bad.append("status must be supported, weakened or uncertain")
     if a.get("action") not in ACTIONS:
         bad.append(f"action must be one of {ACTIONS}")
-    if wrong := unverified_numbers(a, shown):
-        bad.append(f"these numbers are not in the results: {wrong}")
     return bad
 
 
@@ -594,16 +602,21 @@ def conclude(out: Path, version: int) -> dict[str, Any]:
     }
     answer: Any = None
     problems: list[str] = ["no answer"]
+    odd: list[str] = []
+    note = ""
     for _ in range(3):
-        note = "" if answer is None else f"\n\nYour last reply was not accepted: {problems}"
         try:
             answer = ask("discovery.conclude", CONCLUDE, json.dumps(shown) + note)
         except Exception as exc:  # noqa: BLE001 - recorded; the result stands without the model
             problems = [str(exc)]
             break
-        problems = check_conclusion(answer, shown)
-        if not problems:
+        problems = check_conclusion(answer)
+        odd = [] if problems else unverified_numbers(answer, shown)
+        if not problems and not odd:
             break
+        note = (
+            f"\n\nYour last reply had these problems: {problems}; numbers not in the results: {odd}"
+        )
     good = not problems
     label = res["outcome"]["label"]
     expected = {"positive": "supported", "negative": "weakened"}.get(label, "uncertain")
@@ -618,6 +631,7 @@ def conclude(out: Path, version: int) -> dict[str, Any]:
         "outcome_by_code": {k: res["outcome"][k] for k in ("label", "reason")},
         "conclusion_by_model": answer if good else None,
         "model_reply_problems": problems,
+        "numbers_code_could_not_find": odd,
         "model_disagrees_with_rule": good and answer["status"] != expected,
         "decision": "open: for the researcher",
         "decisions_by_actor": {
