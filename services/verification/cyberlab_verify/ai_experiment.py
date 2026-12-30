@@ -173,14 +173,30 @@ def _balanced(df: pd.DataFrame) -> pd.DataFrame:
 # ----------------------------------------------------------------------------- Step 18
 
 
-def run(out: Path, version: int, datasets_root: Path) -> dict[str, Any]:
+def _set_aside(out: Path, version: int, reason: str) -> str:
+    """Make room for one more start of an approved run that was stopped before it had a result.
+
+    The broker runs a job once, so the new start is a new job behind the same approval gate."""
+    done = out / f"ai_v{version}"
+    if (done / "results.json").exists():
+        raise ValueError(f"protocol v{version} already has a result; it cannot be run again")
+    if not done.exists():
+        raise ValueError(f"protocol v{version} was never started; run it without --restart")
+    n = len(list(out.glob(f"ai_v{version}_stopped*"))) + 1
+    done.rename(out / f"ai_v{version}_stopped{n}")
+    log(out, "18", "researcher", "command line", f"v{version} started again: {reason}")
+    return f"ai-designed-start{n + 1}"
+
+
+def run(out: Path, version: int, datasets_root: Path, restart: str | None = None) -> dict[str, Any]:
     from cyberlab_tabular.templates import DEFAULT_PARAMS, TEMPLATES
 
     proto = json.loads((out / f"protocol_v{version}.json").read_text())
     body = proto["body"]
     if "ai_change" not in body:
         raise ValueError(f"protocol v{version} was not written by `investigate`")
-    gate = _gate(out, version, "ai-designed")
+    name = _set_aside(out, version, restart) if restart else "ai-designed"
+    gate = _gate(out, version, name)
     _job(out, gate["job_id"], "running")
     link = {"protocol_version": version, "protocol_sha256": proto["sha256"], "job": gate["job_id"]}
     res_dir = out / f"ai_v{version}"

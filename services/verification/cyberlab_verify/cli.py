@@ -117,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--reason", required=True, help="what to fix; the model reads this")
     p = sub.add_parser("ai-run", help="18-19 run the model's approved experiment")
     p.add_argument("--version", type=int, required=True)
+    p.add_argument("--restart", metavar="REASON", help="start again a run stopped with no result")
     p = sub.add_parser(
         "conclude", help="19-20 the model reads its result and recommends one action"
     )
@@ -226,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.step == "ai-run":
         from cyberlab_verify import ai_experiment
 
-        r = ai_experiment.run(out, args.version, _root(args))
+        r = ai_experiment.run(out, args.version, _root(args), args.restart)
         return _show({"fits": r["fits"], "stopped": r["stopped"], "outcome": r["outcome"]}, out)
     if args.step == "conclude":
         from cyberlab_verify import discovery_agent
