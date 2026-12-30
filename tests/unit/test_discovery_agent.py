@@ -312,6 +312,40 @@ def test_a_run_stopped_by_the_limit_is_inconclusive(
     assert r["fits"] == 5 and r["outcome"]["label"] == "inconclusive" and "limit" in r["stopped"]
 
 
+def test_a_stopped_run_starts_again_once_but_a_finished_one_does_not(
+    lab: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _script(monkeypatch, [*LOOK, _turn("propose", **PROPOSAL), OK])
+    _go(lab)
+    o = lab / "o"
+    discovery.decide(o, 1, "approved", "PI", "fine")
+    with pytest.raises(ValueError, match="never started"):
+        ai_experiment.run(o, 1, lab, restart="x")
+    with monkeypatch.context() as m:
+
+        def stop(*a: Any) -> float:
+            raise KeyboardInterrupt
+
+        m.setattr(ai_experiment, "choose_threshold", stop)
+        with pytest.raises(KeyboardInterrupt):
+            ai_experiment.run(o, 1, lab)
+    with pytest.raises(PermissionError):
+        ai_experiment.run(o, 1, lab)
+    r = ai_experiment.run(o, 1, lab, restart="too many threads")
+    assert r["stopped"] is None and (o / "ai_v1_stopped1").is_dir()
+    assert "too many threads" in (o / "research_log.jsonl").read_text()
+    with pytest.raises(ValueError, match="already has a result"):
+        ai_experiment.run(o, 1, lab, restart="again")
+
+
+def test_a_restart_still_needs_the_approval(lab: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _script(monkeypatch, [*LOOK, _turn("propose", **PROPOSAL), OK])
+    _go(lab)
+    (lab / "o" / "ai_v1").mkdir()
+    with pytest.raises(PermissionError):
+        ai_experiment.run(lab / "o", 1, lab, restart="x")
+
+
 def test_explain_with_the_model_needs_the_papers(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="evidence-map"):
         discovery.explain(tmp_path, tmp_path, use_llm=True)
