@@ -424,8 +424,10 @@ def _ttl_by_class(datasets_root: Path, nets: list[str]) -> dict[str, Any]:
 
 
 def _literature(evidence_map: Path | None) -> dict[str, list[dict[str, str]]]:
-    if evidence_map is None or not evidence_map.exists():
+    if evidence_map is None:
         return {}
+    if not evidence_map.exists():
+        raise FileNotFoundError(f"evidence map not found: {evidence_map} (Step 16.1 needs it)")
     em = pd.read_csv(evidence_map).fillna("")
     text = em.apply(lambda r: " ".join(map(str, r.values)), axis=1)
     out = {}
@@ -556,7 +558,7 @@ def explain(
     }
     dt = phase3 / f"difficult_transfer_{src}_to_{tgt}.json"
     if dt.exists():
-        shift = json.loads(dt.read_text()).get("shift")
+        shift = json.loads(dt.read_text())["distribution_shift"]
         ev["B_ttl"]["shift_by_class"] = shift
     if datasets_root is not None:
         ev["B_ttl"]["ttl_quantiles_by_class"] = _ttl_by_class(datasets_root, [src, tgt])

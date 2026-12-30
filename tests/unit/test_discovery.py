@@ -79,3 +79,8 @@ def test_whole_numbers_are_checked_too() -> None:
     ev = {"ttl": 62.0, "rows": 2558}
     ans = {"explanations": [{"id": "A", "x": "TTL 62 vs 0-64, 2558 rows"}]}
     assert discovery.check_llm(ans, ev)["numbers_not_in_evidence"] == ["64"]
+
+
+def test_a_missing_evidence_map_is_an_error_not_an_empty_result(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="evidence map not found"):
+        discovery._literature(tmp_path / "missing.csv")
