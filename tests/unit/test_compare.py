@@ -1,0 +1,125 @@
+"""Phase 6 Step 22 harness, with a scripted model and the offline scholarly fakes."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from cyberlab_orchestrator.offline import offline_responder
+from cyberlab_verify import compare
+from tests.fixtures.fakes import fake_gateway, fake_scholar
+
+GOOD = {
+    "decision": "ALREADY_ANSWERED",
+    "rationale": "Prior work answers it.",
+    "closest_prior_work": [
+        {
+            "title": "Deep learning for network intrusion detection on CIC-IDS2017",
+            "year": 2021,
+            "doi": "10.1000/real.one",
+        }
+    ],  # fmt: skip
+    "claims": [
+        {"claim": "Deep models were studied on CIC-IDS2017.", "source": "10.1000/real.one"},
+        {"claim": "A made-up result.", "source": "10.9999/invented.by.llm"},
+        {"claim": "Common knowledge.", "source": "none"},
+    ],
+    "proposed_test": None,
+    "novelty": 1,
+}
+
+
+def scripted(critic: str = "revise") -> Any:
+    def answer(task: str, system: str, prompt: str) -> str:
+        if task == "compare.record":
+            return json.dumps(GOOD)
+        if task == "compare.queries":
+            return json.dumps({"queries": ["intrusion detection CIC-IDS2017"]})
+        if task == "compare.novelty":
+            return json.dumps({"papers": [], "already_answered_by": ["10.1000/real.one"],
+                               "novelty": 1, "note": "n"})  # fmt: skip
+        if task == "compare.citations":
+            return json.dumps({"claims": [{"n": 0, "support": "supported", "why": "w"}]})
+        if task == "compare.critic":
+            return json.dumps({"verdict": critic, "objections": ["check it"]})
+        return offline_responder(task, system, prompt)
+
+    return answer
+
+
+def _run(tmp: Path, approach: str, critic: str = "revise") -> dict[str, Any]:
+    return compare.run_one(
+        tmp / approach,
+        approach,
+        "Is the KDD Cup 1999 dataset still "
+        "suitable for evaluating intrusion detectors?",  # fmt: skip
+        llm=fake_gateway(scripted(critic)),
+        scholar=fake_scholar(),
+    )
+
+
+def test_check_record() -> None:
+    assert compare.check_record(GOOD) == []
+    assert compare.check_record("text")
+    bad = {**GOOD, "decision": "MAYBE", "novelty": 7}
+    assert len(compare.check_record(bad)) == 2
+    open_ = {**GOOD, "decision": "OPEN_WORTH_TESTING"}
+    assert compare.check_record(open_) == [
+        "OPEN_WORTH_TESTING needs a proposed_test with hypothesis, data, model, metric, fails_if"
+    ]
+
+
+@pytest.mark.parametrize("approach", compare.APPROACHES)
+def test_every_approach_completes_and_logs(tmp_path: Path, approach: str) -> None:
+    m = _run(tmp_path, approach)
+    assert m["completed"], m["problems"]
+    tasks = [c["task"] for c in m["calls"]]
+    assert tasks.count("compare.record") >= 1 and m["model_calls"] <= compare.MAX_CALLS
+    searched = any(t["tool"].startswith("search.") for t in m["tool_calls"])
+    assert searched == (approach in ("A2", "A4"))  # A3/A4-N search inside the literature agent
+    if approach == "A1":
+        assert tasks == ["compare.record"] and m["tool_calls"] == []
+    if approach in ("A3", "A4", "A4-N"):
+        assert {"orchestrator.plan", "literature.matrix", "gap.analysis"} <= set(tasks)
+    assert ("compare.novelty" in tasks) == (approach == "A4")
+    if approach.startswith("A4"):
+        steps = json.loads((tmp_path / approach / "steps.json").read_text())
+        support = {c["n"]: c["support"] for c in steps["citations"]}
+        assert support == {0: "supported", 1: "source not found", 2: "no source given"}
+        assert tasks.count("compare.critic") == 2 and len(steps["revisions"]) == 1
+
+
+def test_a4_stops_when_the_critic_accepts(tmp_path: Path) -> None:
+    m = _run(tmp_path, "A4", critic="accept")
+    assert [c["task"] for c in m["calls"]].count("compare.record") == 1
+
+
+def test_records_are_never_rerun(tmp_path: Path) -> None:
+    _run(tmp_path, "A1")
+    with pytest.raises(FileExistsError):
+        _run(tmp_path, "A1")
+
+
+def test_over_budget_is_kept_as_incomplete(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(compare, "MAX_CALLS", 2)
+    m = _run(tmp_path, "A4")
+    assert not m["completed"] and "BudgetExceeded" in m["error"]
+    assert (tmp_path / "A4" / "run.json").exists()
+
+
+def test_paid_model_is_refused(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "claude")
+    m = compare.run_one(tmp_path / "x", "A1", "Some research question here")
+    assert not m["completed"] and "local model" in m["error"]
+
+
+def test_plan_runs_ablation_only_on_its_cases() -> None:
+    tasks = {"development": [], "evaluation": [{"id": f"E{i}"} for i in range(1, 5)],
+             "novelty_ablation_cases": ["E2"]}  # fmt: skip
+    todo = compare.plan(tasks, "evaluation", 3, list(compare.APPROACHES))
+    assert len(todo) == 4 * 4 * 3 + 3
+    assert {q for a, q, _ in todo if a == "A4-N"} == {"E2"}
+    assert todo == compare.plan(tasks, "evaluation", 3, list(compare.APPROACHES))

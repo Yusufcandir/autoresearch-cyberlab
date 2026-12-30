@@ -123,6 +123,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--version", type=int, required=True)
 
+    p = sub.add_parser("compare", help="22 the same questions through the four approaches")
+    p.add_argument("--tasks", required=True, help="the frozen task_set.json")
+    p.add_argument("--set", choices=["development", "evaluation"], default="development")
+    p.add_argument("--repeats", type=int, default=3)
+    p.add_argument("--approaches", nargs="+", default=None, help="default: all of them")
+
     args = parser.parse_args(argv)
     out = Path(args.out)
     if args.step == "freeze":
@@ -229,6 +235,13 @@ def main(argv: list[str] | None = None) -> int:
 
         r = ai_experiment.run(out, args.version, _root(args), args.restart)
         return _show({"fits": r["fits"], "stopped": r["stopped"], "outcome": r["outcome"]}, out)
+    if args.step == "compare":
+        from cyberlab_verify import compare
+
+        r = compare.run_all(
+            Path(args.tasks), out / "phase6" / args.set, args.set, args.repeats, args.approaches
+        )
+        return _show(r, out / "phase6" / args.set)
     if args.step == "conclude":
         from cyberlab_verify import discovery_agent
 
