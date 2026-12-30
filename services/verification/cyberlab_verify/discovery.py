@@ -480,7 +480,7 @@ def code_verdicts(ev: dict[str, Any]) -> dict[str, str]:
 
 def _numbers(text: str) -> set[str]:
     """Decimals and whole numbers of two or more digits (TTL values, row counts)."""
-    return set(re.findall(r"-?\d+\.\d+|(?<![\d.])\d{2,}(?![\d.])", text))
+    return set(re.findall(r"(?<!\d)-?\d+\.\d+|(?<![\d.])\d{2,}(?![\d.])", text))
 
 
 def disagreements(answer: dict[str, Any], verdicts: dict[str, str]) -> dict[str, str]:
@@ -495,15 +495,20 @@ def disagreements(answer: dict[str, Any], verdicts: dict[str, str]) -> dict[str,
     return out
 
 
-def check_llm(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
-    """Structural checks and a number check: every decimal the model cites must occur in the
-    evidence (rounded to 2-4 places); anything else is flagged, not trusted."""
+def unverified_numbers(answer: Any, evidence: Any) -> list[str]:
+    """Numbers the model cites that are not in the evidence (rounded to 2-4 places)."""
     ev_nums = set()
     for n in _numbers(json.dumps(evidence, ensure_ascii=False)):
         x = float(n)
         ev_nums |= {f"{x:.{d}f}" for d in (2, 3, 4)} | {n}
         if x.is_integer():
             ev_nums.add(str(int(x)))
+    return sorted(_numbers(json.dumps(answer, ensure_ascii=False)) - ev_nums)
+
+
+def check_llm(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    """Structural checks and a number check: anything not in the evidence is flagged, not
+    trusted."""
     exps = answer.get("explanations") or []
     missing = [
         e.get("id", "?")
@@ -511,7 +516,7 @@ def check_llm(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any
         if not all(e.get(k) for k in ("predicts", "weakened_by", "status"))
     ]
     cited = _numbers(json.dumps(answer, ensure_ascii=False))
-    unverified = sorted(n for n in cited if n not in ev_nums)
+    unverified = unverified_numbers(answer, evidence)
     ids = {str(e.get("id", "")).upper()[:1] for e in exps}
     return {
         "at_least_two": len(exps) >= 2,
@@ -532,6 +537,8 @@ def explain(
     src: str = SOURCE,
     tgt: str = TARGET,
 ) -> dict[str, Any]:
+    if use_llm and evidence_map is None:
+        raise ValueError("--with-llm needs --evidence-map: Step 16.1 asks for literature")
     tr = json.loads((out / "trigger.json").read_text())
     if tr["checks_failed"]:
         raise RuntimeError(f"Step 15 checks failed {tr['checks_failed']}: fix and rerun first")
