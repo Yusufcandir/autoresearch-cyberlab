@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
+import pytest
 
 from cyberlab_literature.client import Paper, ScholarlyClient, citation_key
 
@@ -58,3 +61,10 @@ def test_semantic_scholar_and_openalex_null_names() -> None:
     c = _client(handler)
     assert c.search_semantic_scholar("q")[0].authors == []
     assert c.search("q")[0].authors == []
+
+
+def test_a_rate_limited_index_is_an_error_not_an_empty_result(monkeypatch: Any) -> None:
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    c = _client(lambda req: httpx.Response(429))
+    with pytest.raises(httpx.HTTPStatusError):
+        c.search_semantic_scholar("q")

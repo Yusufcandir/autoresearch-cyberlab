@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -116,7 +117,7 @@ class ScholarlyClient:
         params = {
             "search": query,
             "per-page": str(min(limit, 50)),
-            "filter": f"from_publication_date:{from_year}-01-01,type:article",
+            "filter": f"from_publication_date:{from_year}-01-01,type:article|conference-paper",
             "sort": "relevance_score:desc",
             **self.params,
         }
@@ -164,16 +165,18 @@ class ScholarlyClient:
     def search_semantic_scholar(self, query: str, limit: int = 10) -> list[Paper]:
         """Second search source (professor's plan, Step 4.1). Results are only candidates:
         each is verified against Crossref/OpenAlex by its DOI like any other paper."""
-        r = self.client.get(
-            SEMANTIC_SCHOLAR,
-            params={
-                "query": query,
-                "limit": str(min(limit, 50)),
-                "fields": "title,externalIds,year,authors,venue,abstract,citationCount",
-            },
-        )
-        if r.status_code != 200:
-            return []
+        params = {
+            "query": query,
+            "limit": str(min(limit, 50)),
+            "fields": "title,externalIds,year,authors,venue,abstract,citationCount",
+        }
+        r = self.client.get(SEMANTIC_SCHOLAR, params=params)
+        for wait in (2, 4):  # keyless clients are often rate-limited
+            if r.status_code != 429:
+                break
+            time.sleep(wait)
+            r = self.client.get(SEMANTIC_SCHOLAR, params=params)
+        r.raise_for_status()  # callers log it: "no answer" is not "no papers"
         out = []
         for w in r.json().get("data", []) or []:
             doi = normalize_doi((w.get("externalIds") or {}).get("DOI"))
