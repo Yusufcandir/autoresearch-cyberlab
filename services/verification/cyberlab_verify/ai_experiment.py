@@ -44,6 +44,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "transform": ("log1p", "rank_per_network", "zscore_per_network"),
     "balance": ("equal_attack_benign",),
     "sources": ("average_of_source_models",),
+    "labels": ("attack_families",),
     "threshold": ("half",),
     "model": ("random_forest", "xgboost", "logistic_regression"),
 }
@@ -54,6 +55,8 @@ CHANGE_HELP = """change: an object with one or more of these parts (leave the ot
       network's own unlabelled rows, the test network's included)
   "balance": "equal_attack_benign"  (training rows; the baseline keeps each network's own share)
   "sources": "average_of_source_models"  (one model per source; the baseline pools the sources)
+  "labels": "attack_families"  (the detector learns each attack family as its own class, and calls a
+      row an attack by 1 - chance of benign; the baseline only learns attack or benign)
   "threshold": "half"  (the baseline picks the threshold on source validation rows)
   "model": "random_forest" | "xgboost" | "logistic_regression"  (the baseline is LightGBM)"""
 
@@ -66,7 +69,7 @@ def check_change(change: Any, feats: list[str]) -> list[str]:
     if not isinstance(change, dict) or not change:
         return ["change must be an object with at least one part"]
     known = {"keep_features", "drop_features", "new_features", *CHOICES}
-    bad = [f"unknown part {k}" for k in change if k not in known]
+    bad = [f"no part called {k}; the parts are {sorted(known)}" for k in change if k not in known]
     if "keep_features" in change and "drop_features" in change:
         bad.append("use keep_features or drop_features, not both")
     for k in ("keep_features", "drop_features"):
@@ -154,6 +157,14 @@ def apply_change(
     return x.assign(_class=df["_class"], _y=df["_y"]), names
 
 
+def _target(df: pd.DataFrame, change: dict[str, Any]) -> np.ndarray:
+    """0 is benign. The networks spell families differently (DoS, dos), so case is ignored."""
+    if "labels" not in change:
+        return df["_y"].to_numpy()
+    families = df["_class"].str.casefold().where(df["_y"] == 1)
+    return pd.factorize(families, sort=True)[0] + 1
+
+
 def _balanced(df: pd.DataFrame) -> pd.DataFrame:
     n = int(df["_y"].value_counts().min())
     return pd.concat([g.sample(n, random_state=0) for _, g in df.groupby("_y")])
@@ -228,10 +239,10 @@ def run(out: Path, version: int, datasets_root: Path) -> dict[str, Any]:
                             hours = (time.monotonic() - t0) / 3600
                             raise ResourceLimit(f"{report['fits']} fits, {hours:.2f} h")
                         m = TEMPLATES[name](dict(DEFAULT_PARAMS[name]), seed, False)
-                        m.fit(f[cols].to_numpy(), f["_y"].to_numpy())
+                        m.fit(f[cols].to_numpy(), _target(f, change))
                         report["fits"] += 1
-                        pv += m.predict_proba(val[cols].to_numpy())[:, 1] / len(fit_on)
-                        pt += m.predict_proba(te[cols].to_numpy())[:, 1] / len(fit_on)
+                        pv += (1 - m.predict_proba(val[cols].to_numpy())[:, 0]) / len(fit_on)
+                        pt += (1 - m.predict_proba(te[cols].to_numpy())[:, 0]) / len(fit_on)
                     thr = (
                         0.5 if "threshold" in change else choose_threshold(val["_y"].to_numpy(), pv)
                     )

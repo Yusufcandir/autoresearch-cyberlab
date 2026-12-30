@@ -145,6 +145,25 @@ def test_whole_loop_from_question_to_recommendation(
         _go(lab)
 
 
+def test_a_proposal_sent_back_gets_a_new_version(
+    lab: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    propose = _turn("propose", **PROPOSAL)
+    _script(monkeypatch, [*LOOK, propose, OK])
+    _go(lab)
+    better = _turn("propose", **{**PROPOSAL, "change": {"transform": "log1p"}})
+    prompts = _script(monkeypatch, [_turn("class_mix", network=UNSW), better, OK])
+    o = lab / "o"
+    r = discovery_agent.revise(lab, o, lab, lab / "map.csv", 1, "Yusuf", "it cannot test the idea")
+    assert r["protocol_version"] == 2 and "it cannot test the idea" in prompts[0]
+    assert json.dumps(PROPOSAL) in prompts[0]  # the whole proposal, not only its first lines
+    saved = json.loads((o / "investigation.json").read_text())
+    assert [s["id"] for s in saved["steps"]] == [f"O{i}" for i in range(7)]
+    assert len(saved["reviews"]) == 2
+    with pytest.raises(PermissionError):
+        ai_experiment.run(o, 1, lab)
+
+
 def test_the_hidden_network_and_bad_calls_are_refused(
     lab: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -233,6 +252,12 @@ def test_a_proposal_needs_real_sources_and_a_runnable_change() -> None:
 )
 def test_changes_that_cannot_run_are_refused(change: dict[str, Any]) -> None:
     assert ai_experiment.check_change(change, FEATS)
+
+
+def test_attack_families_become_classes_and_benign_stays_zero() -> None:
+    df = pd.DataFrame({"_class": ["BENIGN", "DoS", "dos", "xss"], "_y": [0, 1, 1, 1]})
+    y = ai_experiment._target(df, {"labels": "attack_families"})
+    assert y.tolist() == [0, 1, 1, 2] and ai_experiment._target(df, {}).tolist() == [0, 1, 1, 1]
 
 
 def test_too_many_fits_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
