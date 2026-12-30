@@ -496,13 +496,16 @@ def disagreements(answer: dict[str, Any], verdicts: dict[str, str]) -> dict[str,
 
 
 def unverified_numbers(answer: Any, evidence: Any) -> list[str]:
-    """Numbers the model cites that are not in the evidence (rounded to 2-4 places)."""
+    """Numbers the model cites that are not in the evidence (rounded to 2-4 places, or a share
+    written as a percentage)."""
     ev_nums = set()
     for n in _numbers(json.dumps(evidence, ensure_ascii=False)):
         x = float(n)
         ev_nums |= {f"{x:.{d}f}" for d in (2, 3, 4)} | {n}
         if x.is_integer():
             ev_nums.add(str(int(x)))
+        elif abs(x) < 1:
+            ev_nums |= {f"{100 * x:.{d}f}" for d in (0, 1, 2)}
     return sorted(_numbers(json.dumps(answer, ensure_ascii=False)) - ev_nums)
 
 

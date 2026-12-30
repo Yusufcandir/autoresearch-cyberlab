@@ -204,6 +204,8 @@ def test_a_proposal_needs_real_sources_and_a_runnable_change() -> None:
     p = copy.deepcopy(PROPOSAL)
     p["explanations"][0]["evidence_for"] = [{"id": "O1", "text": "AUC 0.409"}]
     assert problems(p) == ""
+    p["explanations"][0]["evidence_for"] = [{"id": "O2", "text": "40.91% (from O1)"}]
+    assert problems(p) == ""
     p["explanations"][0]["evidence_for"] = [{"id": "O1", "text": "AUC 0.77"}]
     assert "0.77" in problems(p)
     p["explanations"][0]["evidence_for"] = [{"id": "O9", "text": "x"}]

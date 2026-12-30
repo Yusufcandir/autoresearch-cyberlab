@@ -96,6 +96,7 @@ You are a sceptical second researcher. A colleague proposes an experiment on why
 detectors fail on networks they were not trained on. You see the proposal and the answers it cites.
 1. Take every factual claim about the data, the results or the papers. Recompute it from the cited
    answer (add up rows, compare the two numbers) and judge it: "correct", "wrong" or "not_shown".
+   Saying that something was tested when no answer shows that test is "wrong".
 2. Then judge the idea. Does the evidence against each explanation really speak against it? Is
    anything striking in the answers ignored? Do the cited papers already settle it? Can the change
    test the hypothesis, and could the result come out against it?
@@ -319,10 +320,9 @@ def check_proposal(
                 ref = i.get("id") if isinstance(i, dict) else None
                 if ref not in seen:
                     bad.append(f"explanation {name}: {side} cites {ref!r}, which is not an answer")
-                elif wrong := unverified_numbers(
-                    i.get("text", ""), [seen[ref], list(seen), feats, NETWORKS]
-                ):
-                    bad.append(f"explanation {name}: {wrong} not in {ref}")
+                # a real number cited under the wrong id is for the reviewer to judge
+                elif wrong := unverified_numbers(i.get("text", ""), [seen, feats, NETWORKS]):
+                    bad.append(f"explanation {name}: {wrong} not in any answer")
     if wrong := unverified_numbers([p.get("surprise"), p.get("novelty")], [seen, feats, NETWORKS]):
         bad.append(f"surprise or novelty: {wrong} not in any answer")
     if "search_papers" not in tools_used:
@@ -439,6 +439,8 @@ def investigate(
             args=args if action != "propose" else None, thinking=step["thinking"],
         )  # fmt: skip
         print(f"{step['id']} {action}{' (refused)' if failed else ''}", flush=True)
+        for reason in step["answer"].get("fix", []) if failed else []:
+            print(f"   - {reason[:200]}", flush=True)
         # saved every turn: a crash or a stop keeps what was found
         write_json(
             out / "investigation.json",
