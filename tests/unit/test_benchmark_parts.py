@@ -89,6 +89,10 @@ def test_ollama_reasoning_models_answer_without_a_think_block() -> None:
     )
     res = p.generate("s", "p", True, 0.2)
     assert sent["think"] is False and res.json() == {"ok": True}
+    p.think = True
+    sent.clear()
+    assert p.generate("s", "p", True, 0.2).json() == {"ok": True}
+    assert sent["think"] is True and "format" not in sent
 
 
 def test_values_beyond_float32_are_removed_not_turned_into_infinity(tmp_path) -> None:  # type: ignore[no-untyped-def]

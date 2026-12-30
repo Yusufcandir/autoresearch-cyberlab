@@ -454,10 +454,12 @@ class OllamaProvider:
         timeout: float = 300,
         client: httpx.Client | None = None,
         num_ctx: int = 32768,
+        think: bool = False,
     ):
         self.host = host.rstrip("/")
         self.model = model
         self.num_ctx = num_ctx
+        self.think = think
         self.client = client or httpx.Client(timeout=timeout)
 
     def generate(self, system: str, prompt: str, json_mode: bool, temperature: float) -> LLMResult:
@@ -471,9 +473,10 @@ class OllamaProvider:
             "options": {"temperature": temperature, "num_ctx": self.num_ctx},
             # reasoning models (qwen3, deepseek-r1) would otherwise put a long <think> block
             # in front of the answer, which breaks JSON replies and costs minutes per call
-            "think": False,
+            "think": self.think,
         }
-        if json_mode:
+        # a JSON grammar would also bind the thinking; parse_json copes with a plain reply
+        if json_mode and not self.think:
             body["format"] = "json"
         t0 = time.monotonic()
         try:
@@ -874,6 +877,7 @@ def build_gateway(settings: Settings, **hooks: Any) -> LLMGateway:
         settings.ollama_model,
         settings.llm_timeout_seconds,
         num_ctx=settings.ollama_num_ctx,
+        think=settings.ollama_think,
     )
     provider = (settings.llm_provider or "fake").lower()
     if provider == "gemini":

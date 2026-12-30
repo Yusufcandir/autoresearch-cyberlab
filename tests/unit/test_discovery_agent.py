@@ -90,10 +90,36 @@ def _go(lab: Path, **kw: Any) -> dict[str, Any]:
 LOOK = [_turn("directions"), _turn("search_papers", query="ttl reverses")]
 
 
+def _review(verdict: str, claim: str = "correct", **kw: Any) -> dict[str, Any]:
+    claims = [{"claim": "c", "id": "O1", "verdict": claim, "why": "y"}]
+    return {"claims": claims, "objections": ["too vague"], "verdict": verdict, **kw}
+
+
+OK = _review("accept", objections=[])
+
+
+def test_a_wrong_claim_always_blocks_and_objections_reach_the_researcher(
+    lab: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    propose = _turn("propose", **PROPOSAL)
+    rounds = [_review("accept", "wrong"), "nonsense", _review("revise", "wrong"), _review("revise")]
+    prompts = _script(monkeypatch, [*LOOK, *(x for r in rounds for x in (propose, r))])
+    assert _go(lab)["turns"] == 6
+    assert "wrong: c (O1): y" in prompts[4]  # the first researcher sees the reviewer's reason
+    body = json.loads((lab / "o" / "protocol_v1.json").read_text())["body"]
+    assert body["open_objections_from_review"] == ["too vague"]
+
+
+def test_early_objections_ask_for_a_revision(lab: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    propose = _turn("propose", **PROPOSAL)
+    _script(monkeypatch, [*LOOK, propose, _review("revise"), propose, OK])
+    assert _go(lab)["turns"] == 4
+
+
 def test_whole_loop_from_question_to_recommendation(
     lab: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    prompts = _script(monkeypatch, [*LOOK, _turn("propose", **PROPOSAL)])
+    prompts = _script(monkeypatch, [*LOOK, _turn("propose", **PROPOSAL), OK])
     r = _go(lab)
     assert r["protocol_version"] == 1 and r["turns"] == 3
     # the hidden network was neither loaded nor named to the model
@@ -248,7 +274,7 @@ def test_outcome_rule(prop: list[float], rnd: float, label: str) -> None:
 def test_a_run_stopped_by_the_limit_is_inconclusive(
     lab: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _script(monkeypatch, [*LOOK, _turn("propose", **PROPOSAL)])
+    _script(monkeypatch, [*LOOK, _turn("propose", **PROPOSAL), OK])
     _go(lab)
     discovery.decide(lab / "o", 1, "approved", "PI", "fine")
     monkeypatch.setattr(ai_experiment, "MAX_FITS", 5)
