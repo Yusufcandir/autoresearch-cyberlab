@@ -179,7 +179,13 @@ class Run:
             if len(self.gw.log) >= MAX_CALLS:
                 raise BudgetExceeded(f"{MAX_CALLS} model calls used")
             kw.setdefault("project_id", self.pid)
-            return orig(task, system, prompt, **kw)
+            try:
+                out = orig(task, system, prompt, **kw)
+            except Exception:  # not Ctrl-C: an unusable answer is still an answer
+                (folder / "answered").touch()
+                raise
+            (folder / "answered").touch()
+            return out
 
         self.gw.complete_json = counted  # type: ignore[method-assign]  # every agent's call is counted
 
@@ -527,6 +533,13 @@ def run_all(task_file: Path, out: Path, which: str = "evaluation", repeats: int 
     done = 0
     for a, qid, r in todo:
         folder = out / a / qid / f"r{r}"
+        if (
+            folder.exists()
+            and not (folder / "run.json").exists()
+            and not (folder / "answered").exists()
+        ):  # stopped before the model answered anything, so there is no answer to prefer
+            n = len(list(folder.parent.glob(f"stopped-r{r}-*"))) + 1
+            folder.rename(folder.with_name(f"stopped-r{r}-{n}"))  # kept as evidence
         if folder.exists():
             if not (folder / "run.json").exists():  # stopped mid-way earlier: kept, not redone
                 (folder / "run.json").write_text(json.dumps({
