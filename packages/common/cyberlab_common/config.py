@@ -79,6 +79,8 @@ class Settings(BaseSettings):
 
     # Literature services (polite pool contact is optional and never required)
     literature_contact_email: str | None = None
+    # free key: 10 times the daily searches, and not shared with everyone on the same network
+    openalex_api_key: SecretStr | None = None
 
     # Compute
     scheduler_backend: SchedulerBackend = SchedulerBackend.NONE

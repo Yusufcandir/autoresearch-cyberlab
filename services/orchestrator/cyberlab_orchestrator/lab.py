@@ -78,7 +78,13 @@ class Lab:
             settings=settings,
             db=self.db,
             llm=gateway,
-            scholar=scholar or ScholarlyClient(settings.literature_contact_email),
+            scholar=scholar
+            or ScholarlyClient(
+                settings.literature_contact_email,
+                openalex_key=settings.openalex_api_key.get_secret_value()
+                if settings.openalex_api_key
+                else None,
+            ),
             broker=Broker(self.db, settings),
             store=store,
         )
