@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from cyberlab_orchestrator.offline import offline_responder
@@ -131,7 +132,7 @@ def test_an_interrupted_record_is_kept_not_redone(tmp_path: Path) -> None:
                                 "evaluation": []}))  # fmt: skip
     folder = tmp_path / "out" / "A1" / "D1" / "r1"
     folder.mkdir(parents=True)
-    (folder / "claimed").touch()  # a run that was killed before writing run.json
+    (folder / "lab.db").touch()  # a run that was killed before writing run.json
     got = compare.run_all(task, tmp_path / "out", "development", 1, ["A1"])
     assert got == {"A1": {"attempted": 1, "completed": 0, "tokens": 0, "calls": 0}}
     assert "interrupted" in json.loads((folder / "run.json").read_text())["error"]
@@ -196,3 +197,40 @@ def test_the_paper_a_question_cites_is_looked_up(tmp_path: Path, monkeypatch: An
     assert m["completed"], m["problems"]
     steps = json.loads((tmp_path / "r" / "steps.json").read_text())
     assert [w["title"] for w in steps["cited_works"]] == [full]
+
+
+def test_a_wrong_field_gets_one_repair(tmp_path: Path) -> None:
+    def model(answers: list[Any]) -> Any:
+        return fake_gateway(lambda task, system, prompt: json.dumps(answers.pop(0)))
+
+    bad = {**GOOD, "novelty": 0}
+    m = compare.run_one(tmp_path / "a", "A1", "Some research question here", llm=model([bad, GOOD]))
+    assert m["completed"] and m["model_calls"] == 2
+    m = compare.run_one(tmp_path / "b", "A1", "Some research question here", llm=model([bad, bad]))
+    assert not m["completed"] and m["model_calls"] == 2
+
+
+@pytest.mark.parametrize("approach", ["A2", "A3", "A4"])
+def test_a_refused_search_waits_and_never_answers_without_papers(
+    tmp_path: Path, monkeypatch: Any, approach: str
+) -> None:
+    naps: list[float] = []
+    monkeypatch.setattr(compare.time, "sleep", naps.append)
+    scholar = fake_scholar()
+    works, refusals = scholar.client.get, [2]
+
+    def get(url: str, **kw: Any) -> Any:
+        if "openalex" in url and refusals[0] > 0:
+            refusals[0] -= 1
+            return httpx.Response(429, headers={"Retry-After": "300"})
+        return works(url, **kw)
+
+    monkeypatch.setattr(scholar.client, "get", get)
+    q = "Is the KDD Cup 1999 dataset still suitable for evaluating intrusion detectors?"
+    m = compare.run_one(tmp_path / "a", approach, q, fake_gateway(scripted()), scholar)
+    assert m["completed"] and naps == [301, 301] and m["waited_seconds"] == 602
+
+    refusals[0] = 1000
+    scholar.client.get = get
+    m = compare.run_one(tmp_path / "b", approach, q, fake_gateway(scripted()), scholar)
+    assert not m["completed"] and "SearchRefused" in m["error"]

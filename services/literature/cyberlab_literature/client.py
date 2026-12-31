@@ -106,12 +106,25 @@ def bibtex_entry(p: Paper, key: str | None = None) -> str:
 
 
 class ScholarlyClient:
-    def __init__(self, contact_email: str | None = None, client: httpx.Client | None = None):
+    def __init__(
+        self,
+        contact_email: str | None = None,
+        client: httpx.Client | None = None,
+        openalex_key: str | None = None,
+    ):
         headers = {"User-Agent": "autoresearch-cyberlab/0.1 (academic research platform)"}
         self.params: dict[str, str] = {}
         if contact_email:
             self.params["mailto"] = contact_email
         self.client = client or httpx.Client(timeout=30, headers=headers, follow_redirects=True)
+        if openalex_key:
+
+            def sign(request: httpx.Request) -> None:
+                # a header, not a URL parameter: error messages and logs contain the URL
+                if request.url.host == "api.openalex.org":
+                    request.headers["Authorization"] = f"Bearer {openalex_key}"
+
+            self.client.event_hooks = {"request": [sign]}
 
     def search(self, query: str, limit: int = 10, from_year: int = 2015) -> list[Paper]:
         params = {

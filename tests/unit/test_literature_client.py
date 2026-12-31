@@ -68,3 +68,19 @@ def test_a_rate_limited_index_is_an_error_not_an_empty_result(monkeypatch: Any) 
     c = _client(lambda req: httpx.Response(429))
     with pytest.raises(httpx.HTTPStatusError):
         c.search_semantic_scholar("q")
+
+
+def test_openalex_key_goes_only_to_openalex() -> None:
+    seen: dict[str, str | None] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert "secret" not in str(req.url)
+        seen[req.url.host] = req.headers.get("Authorization")
+        return httpx.Response(404 if "crossref" in req.url.host else 200, json={"results": []})
+
+    c = ScholarlyClient(
+        client=httpx.Client(transport=httpx.MockTransport(handler)), openalex_key="secret"
+    )
+    c.search("x")
+    c.resolve_doi("10.1234/abc")
+    assert seen == {"api.openalex.org": "Bearer secret", "api.crossref.org": None}
