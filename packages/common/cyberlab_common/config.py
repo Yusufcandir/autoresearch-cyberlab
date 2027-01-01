@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     ollama_num_ctx: int = Field(default=32768, ge=2048)
     # Let a local reasoning model think before it answers: better judgement, minutes per call.
     ollama_think: bool = False
+    # A second local model that reviews the first one's experiment proposals. Empty: the same
+    # model reviews itself, so both can share a mistake.
+    ollama_review_model: str | None = None
     # Large datasets: BENIGN rows kept per dataset (attack classes are never sampled) and the
     # most training rows a tuning trial uses. Both are stated in the paper's Methodology.
     benign_row_cap: int = Field(default=400_000, ge=1_000)

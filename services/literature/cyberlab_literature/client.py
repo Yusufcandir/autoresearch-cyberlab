@@ -11,6 +11,7 @@ import html
 import re
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
@@ -39,6 +40,13 @@ def title_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, _norm_title(a), _norm_title(b)).ratio()
 
 
+def name_variants(query: str) -> list[str]:
+    """The query, and the same query with the other common spelling of a dataset's name.
+
+    shortcut: only CIC-IDS2017/2018 is known to be written two ways, add others when seen."""
+    return list(dict.fromkeys([query, re.sub(r"\bCIC-IDS-?(?=\d)", "CICIDS", query)]))
+
+
 @dataclass
 class Paper:
     title: str
@@ -51,6 +59,7 @@ class Paper:
     source: str = "openalex"
     status: str = "Unverified"
     verification_note: str = ""
+    refs: list[str] = field(default_factory=list)  # OpenAlex ids of the papers it cites
 
 
 def _clean(text: str | None) -> str | None:
@@ -130,13 +139,60 @@ class ScholarlyClient:
         params = {
             "search": query,
             "per-page": str(min(limit, 50)),
-            "filter": f"from_publication_date:{from_year}-01-01,type:article|conference-paper",
+            "filter": f"from_publication_date:{from_year}-01-01,"
+            "type:article|conference-paper|book-chapter|preprint|review",
             "sort": "relevance_score:desc",
             **self.params,
         }
         r = self.client.get(OPENALEX, params=params)
         r.raise_for_status()
         return [self._from_openalex(w) for w in r.json().get("results", [])]
+
+    def find(
+        self, queries: list[str], limit: int = 30, extra: list[list[Paper]] | None = None
+    ) -> tuple[list[Paper], list[str]]:
+        """The papers closest to several queries together, best first, and what went wrong.
+
+        Each paper scores by its place in every result list (reciprocal rank fusion), so a paper
+        two queries agree on beats one that only repeats popular words. Papers that the best
+        results cite in common are added: a key paper often uses other words than the question."""
+        lists, errors = list(extra or []), []
+        for q in dict.fromkeys(v for text in queries for v in name_variants(text)):
+            try:
+                lists.append(self.search(q, limit=25, from_year=2000))
+            except (httpx.HTTPError, ValueError) as exc:
+                errors.append(f"search failed for {q!r}: {exc}")
+        papers: dict[str, Paper] = {}
+        score: dict[str, float] = {}
+        for found in lists:
+            for i, p in enumerate(found):
+                key = p.doi or _norm_title(p.title)
+                papers.setdefault(key, p)
+                score[key] = score.get(key, 0) + 1 / (60 + i)
+        best = sorted(papers, key=lambda k: -score[k])
+        shared = Counter(r for k in best[:20] for r in set(papers[k].refs))
+        ids = [r for r, n in shared.most_common(40) if n >= 2]
+        if ids:
+            try:
+                r = self.client.get(
+                    OPENALEX,
+                    params={"filter": "openalex_id:" + "|".join(ids), "per-page": "50",
+                            **self.params},
+                )  # fmt: skip
+                r.raise_for_status()
+                place = {
+                    str(w.get("id")).rsplit("/", 1)[-1]: self._from_openalex(w)
+                    for w in r.json().get("results", [])
+                }
+                new = [place[i] for i in ids if i in place]
+                new = [p for p in new if (p.doi or _norm_title(p.title)) not in papers]
+                # a quarter of the places, after the best direct hits
+                top = [papers[k] for k in best]
+                at = limit - limit // 4
+                return [*top[:at], *new[: limit // 4], *top[at:]][:limit], errors
+            except (httpx.HTTPError, ValueError) as exc:
+                errors.append(f"shared-reference search failed: {exc}")
+        return [papers[k] for k in best[:limit]], errors
 
     def snowball(self, dois: list[str], limit: int = 25) -> list[Paper]:
         """Backward snowballing: the papers that the given papers cite (OpenAlex
@@ -222,6 +278,7 @@ class ScholarlyClient:
             venue=_clean(loc.get("display_name")),
             abstract=_abstract_from_index(w.get("abstract_inverted_index")),
             cited_by=int(w.get("cited_by_count") or 0),
+            refs=[str(x).rsplit("/", 1)[-1] for x in w.get("referenced_works") or []],
         )
 
     def resolve_doi(self, doi: str) -> Paper | None:

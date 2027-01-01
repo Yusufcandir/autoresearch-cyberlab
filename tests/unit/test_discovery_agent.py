@@ -92,7 +92,8 @@ LOOK = [_turn("directions"), _turn("search_papers", query="ttl reverses")]
 
 def _review(verdict: str, claim: str = "correct", **kw: Any) -> dict[str, Any]:
     claims = [{"claim": "c", "id": "O1", "verdict": claim, "why": "y"}]
-    return {"claims": claims, "objections": ["too vague"], "verdict": verdict, **kw}
+    tests = [{"explanation": e["name"], "tested_by": "transform"} for e in PROPOSAL["explanations"]]
+    return {"tests": tests, "claims": claims, "objections": ["too vague"], "verdict": verdict, **kw}
 
 
 OK = _review("accept", objections=[])
@@ -114,6 +115,34 @@ def test_early_objections_ask_for_a_revision(lab: Path, monkeypatch: pytest.Monk
     propose = _turn("propose", **PROPOSAL)
     _script(monkeypatch, [*LOOK, propose, _review("revise"), propose, OK])
     assert _go(lab)["turns"] == 4
+
+
+def test_an_experiment_that_does_not_test_its_idea_is_sent_back(
+    lab: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    propose = _turn("propose", **PROPOSAL)
+    half = [{"explanation": "idea supported", "tested_by": "transform"},
+            {"explanation": "idea uncertain", "tested_by": "none"}]  # fmt: skip
+    gap = "no part of the change tests the explanation 'idea uncertain'"
+    accept = _review("accept", objections=[], tests=half)
+    prompts = _script(monkeypatch, [*LOOK, *[propose, accept] * 3])
+    _go(lab)
+    assert gap in prompts[4]
+    body = json.loads((lab / "o" / "protocol_v1.json").read_text())["body"]
+    assert body["experiment_gaps"] == [gap]  # after the last round the researcher sees it
+
+
+def test_near_copies_and_predictions() -> None:
+    tools = object.__new__(discovery_agent.Tools)
+    tools.feats = ["a", "b", "c"]
+    tools.train = {"n": pd.DataFrame({"a": [1, 2, 3, 4], "b": [2, 4, 6, 9], "c": [4, 1, 3, 2]})}
+    got = tools.near_copies({"drop_features": ["a"]})
+    assert [(c["removed"], c["kept"]) for c in got] == [("a", "b")]
+    r = {"verdict": "accept", "claims": [
+        {"claim": "prediction", "verdict": "not_shown"}, {"claim": "a fact", "verdict": "not_shown"}
+    ]}  # fmt: skip
+    kept = discovery_agent.review(lambda *_: r, PROPOSAL, {"O0": 1, "O1": 1, "O2": 1}, [], [])
+    assert [c["claim"] for c in kept["claims"]] == ["a fact"]
 
 
 def test_whole_loop_from_question_to_recommendation(

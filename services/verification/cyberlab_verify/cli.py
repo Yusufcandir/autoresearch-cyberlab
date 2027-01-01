@@ -127,7 +127,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tasks", required=True, help="the frozen task_set.json")
     p.add_argument("--set", choices=["development", "evaluation"], default="development")
     p.add_argument("--repeats", type=int, default=3)
-    p.add_argument("--approaches", nargs="+", default=None, help="default: all of them")
+    p.add_argument(
+        "--approaches",
+        nargs="+",
+        default=None,
+        help="default: the five of Phase 6; A5 is the new version",
+    )
 
     args = parser.parse_args(argv)
     out = Path(args.out)
