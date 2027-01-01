@@ -173,6 +173,10 @@ LLM_PROVIDER=ollama uv run cyberlab verify --out $CMP compare \
 - A free OpenAlex key (`OPENALEX_API_KEY` in `.env`) avoids search limits.
 - On a shared server, limit the threads (`CYBERLAB_N_JOBS=16 OMP_NUM_THREADS=16`) and start long
   runs inside `tmux`.
+- `clean-split --dataset KEY` prepares the data for the cleaning study. It reads the full file
+  without sampling, gives whole groups of identical rows to one part (70/10/20, five seeds), then
+  applies the cleaning policies P1 to P8 to the training rows only. Nothing in the normal
+  preparation (`cyberlab dataset prepare`) changes.
 
 ## 9. What still needs a person
 

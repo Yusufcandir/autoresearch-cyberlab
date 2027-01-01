@@ -254,3 +254,10 @@ def test_a_start_stopped_before_any_answer_is_started_again(
     assert got["A1"]["attempted"] == got["A1"]["completed"] == 1
     assert (folder.parent / "stopped-r1-1" / "claimed").exists()
     assert (folder / "answered").exists()
+
+
+def test_a_file_without_questions_is_an_error(tmp_path: Path) -> None:
+    f = tmp_path / "t.json"
+    f.write_text('{"development": [], "evaluation": []}')
+    with pytest.raises(ValueError, match="no evaluation questions"):
+        compare.run_all(f, tmp_path / "out")

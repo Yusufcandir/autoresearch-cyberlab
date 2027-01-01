@@ -134,6 +134,10 @@ def main(argv: list[str] | None = None) -> int:
         help="default: the five of Phase 6; A5 is the new version",
     )
 
+    p = sub.add_parser("clean-split", help="cleaning study: split the full file, then P1-P8")
+    p.add_argument("--dataset", choices=NETFLOW, required=True)
+    p.add_argument("--drop", nargs="*", default=[], help="predictors to leave out")
+
     args = parser.parse_args(argv)
     out = Path(args.out)
     if args.step == "freeze":
@@ -247,6 +251,11 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.tasks), out / "phase6" / args.set, args.set, args.repeats, args.approaches
         )
         return _show(r, out / "phase6" / args.set)
+    if args.step == "clean-split":
+        from cyberlab_verify import cleaning
+
+        r = cleaning.run(args.dataset, _root(args), out / "cleaning", tuple(args.drop))
+        return _show(r, out / "cleaning" / args.dataset)
     if args.step == "conclude":
         from cyberlab_verify import discovery_agent
 

@@ -537,6 +537,8 @@ def run_all(task_file: Path, out: Path, which: str = "evaluation", repeats: int 
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise RuntimeError(f"another compare is already running on {out}") from None
+    if not todo:
+        raise ValueError(f"{task_file} has no {which} questions, so there is nothing to run")
     (out / "order.json").write_text(json.dumps(todo, indent=1))
     done = 0
     for a, qid, r in todo:
