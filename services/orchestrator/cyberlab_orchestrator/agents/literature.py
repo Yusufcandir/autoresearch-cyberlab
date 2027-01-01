@@ -42,37 +42,23 @@ def literature_agent(
     pid = state["project_id"]
     max_papers = max_papers or ctx.settings.literature_max_papers
     ctx.authorize("literature", "literature_search", "T0", pid)
-    found: dict[str, Paper] = {}
+    queries = state.get("search_queries", [])[:8]
+    second: list[list[Paper]] = []
     errors: list[str] = []
-    per_query = max(10, min(25, max_papers // 2))
-    for q in state.get("search_queries", [])[:8]:
+    for q in queries:
         try:
-            for p in ctx.scholar.search(q, limit=per_query):
-                if p.doi and p.doi not in found:
-                    found[p.doi] = p
-        except httpx.HTTPError as exc:
-            errors.append(f"search failed for {q!r}: {exc}")
-        try:
-            for p in ctx.scholar.search_semantic_scholar(q, limit=5):
-                if p.doi and p.doi not in found:
-                    found[p.doi] = p
+            second.append(ctx.scholar.search_semantic_scholar(q, limit=5))
         except (httpx.HTTPError, ValueError) as exc:
             errors.append(f"Semantic Scholar search failed for {q!r}: {exc}")
-    # backward snowballing from the most cited on-topic results: the papers they build on
-    seeds = sorted((p for p in found.values() if relevance(p) > 0), key=lambda p: -p.cited_by)[:5]
-    try:
-        for p in ctx.scholar.snowball([x.doi for x in seeds if x.doi], limit=30):
-            if p.doi and p.doi not in found:
-                found[p.doi] = p
-    except (httpx.HTTPError, ValueError, AttributeError) as exc:
-        errors.append(f"reference-list search failed: {exc}")
-    relevant = [p for p in found.values() if relevance(p) > 0]
+    found, failed = ctx.scholar.find(queries, limit=max_papers * 2, extra=second)
+    errors += failed
+    found = [p for p in found if p.doi]
+    relevant = [p for p in found if relevance(p) > 0]
     if len(found) != len(relevant):
         errors.append(
             f"{len(found) - len(relevant)} off-topic result(s) dropped (no security topic)"
         )
-    # most on-topic first, then most cited
-    ranked = sorted(relevant, key=lambda p: (-relevance(p), -p.cited_by))[:max_papers]
+    ranked = relevant[:max_papers]  # closest to the study's own queries first
     from cyberlab_orchestrator.datasets import study_adapters
 
     # every dataset the study uses is cited by its own paper (benchmark studies use several)

@@ -159,6 +159,11 @@ LLM_PROVIDER=ollama uv run cyberlab verify --out $CMP compare \
   --tasks task_set.json --set evaluation --repeats 3
 ```
 
+- `compare --approaches A5` runs the new version of the full workflow. Its checks run before the
+  answer is written, and code changes the decision when a cited paper contradicts the question, a
+  paper already answers it, or too few close papers were found. Its quality is not measured yet.
+- The Phase 6 results were made at commit 70ebbb3. Use that commit to repeat them.
+- `OLLAMA_REVIEW_MODEL` in `.env` lets a second local model review experiment proposals.
 - `evidence_map.csv` is the Phase 4 reading table. `--hidden` names a network the model never sees.
 - `revise` sends a proposal back with a reason, and the model answers with a new version.
 - `trigger`, `explain`, `protocol`, `launch`, `run` and `record` are the older, rule-based form of

@@ -6,6 +6,9 @@ only the novelty check, Step 22.3). Every approach gets the same question text, 
 format (RECORD), the same local model and the same budget. Each (approach, question, repeat)
 runs in its own process with its own database and caches, and its folder is never rewritten:
 an incomplete or failed record is kept as it is.
+
+The Phase 6 results were made at commit 70ebbb3. The shared literature search has changed since, so
+run that commit to repeat them. A5 (safer.py) is the next version of A4 and runs only when named.
 """
 
 from __future__ import annotations
@@ -468,8 +471,13 @@ def run_one(folder: Path, approach: str, question: str, llm: Any = None, scholar
     run = None
     try:
         run = Run(folder, question, llm, scholar)
-        rec = a4(run, novelty=False) if approach == "A4-N" else {"A1": a1, "A2": a2, "A3": a3,
-                                                                  "A4": a4}[approach](run)  # fmt: skip
+        if approach == "A5":
+            from cyberlab_verify.safer import a5
+
+            rec = a5(run)
+        else:
+            rec = a4(run, novelty=False) if approach == "A4-N" else {"A1": a1, "A2": a2, "A3": a3,
+                                                                      "A4": a4}[approach](run)  # fmt: skip
     except Exception as exc:  # kept as an incomplete record, never retried
         err = f"{type(exc).__name__}: {exc}"[:2000]
     calls = list(run.gw.log) if run else []
