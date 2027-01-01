@@ -1,7 +1,8 @@
 # Handover: running CyberLab and checking a finished study
 
 This guide is for a researcher who did not build CyberLab. It covers a clean install, one small
-study, the Phase 3 checks of a finished study, and where to find the evidence for a claim.
+study, the Phase 3 checks of a finished study, where to find the evidence for a claim, the
+commands of Phases 4 to 6, and what still needs a person.
 Nothing here needs a paid model.
 
 ## 1. What you need
@@ -28,9 +29,11 @@ uv run cyberlab serve            # http://127.0.0.1:8100
 uv run cyberlab worker           # in a second terminal
 ```
 
-In the dashboard: New study, pick NF-UNSW-NB15-v2, random forest and LightGBM, two seeds,
-three trials. Approve the protocol when asked (nothing trains before that), wait for the
-experiments, then open the draft. The reproducibility package is under Downloads.
+In the dashboard: New study, pick NF-UNSW-NB15-v2 and keep "No, local model only". The offline
+protocol compares random forest and LightGBM over five seeds (10 experiments). Approve it when
+asked (nothing trains before that), wait for the experiments, then open the draft. The
+Verification tab lists every check and where each number came from. The reproducibility package
+is under Downloads. The rows are synthetic, so the scores mean nothing.
 
 `bash scripts/check.sh` runs the same lint, type and test checks as CI.
 
@@ -133,7 +136,52 @@ saved predictions by `rescore`, so the chain is: claim, analysis value, per-seed
 `split_indices/<dataset>.csv.gz`; `splits` writes the new splits to `split_records/`. With the
 prepared data and these files a split can be rebuilt exactly.
 
-## 8. Troubleshooting
+## 8. Searching, proposing and comparing (Phases 4 to 6)
+
+These commands use the free local model (Ollama) and free paper indexes. Give each run its own
+`--out` folder: logs are added to, never overwritten. `cyberlab verify <command> --help` lists
+all options.
+
+```bash
+# Phase 4: logged literature search (one query per line in the text file)
+uv run cyberlab verify --out $OUT litsearch queries.txt --label step9
+
+# Phase 5: the local model picks a surprise and proposes one experiment
+uv run cyberlab verify --out $AI investigate --phase3 $OUT \
+  --evidence-map evidence_map.csv --hidden nf-cse-cic-ids2018-v2
+# a person decides: approved, rejected or revise
+uv run cyberlab verify --out $AI decide --version 1 --decision approved --by "name" --reason "why"
+uv run cyberlab verify --out $AI ai-run --version 1       # refused unless approved
+uv run cyberlab verify --out $AI conclude --version 1
+
+# Phase 6: the same questions through every approach
+LLM_PROVIDER=ollama uv run cyberlab verify --out $CMP compare \
+  --tasks task_set.json --set evaluation --repeats 3
+```
+
+- `evidence_map.csv` is the Phase 4 reading table. `--hidden` names a network the model never sees.
+- `revise` sends a proposal back with a reason, and the model answers with a new version.
+- `trigger`, `explain`, `protocol`, `launch`, `run` and `record` are the older, rule-based form of
+  the Phase 5 loop. They are kept so that the first experiment can be repeated.
+- `research_log.jsonl` and `discovery.db` hold every step and decision of Phase 5. Each `compare`
+  answer has `record.json`, `steps.json` and `run.json`.
+- A free OpenAlex key (`OPENALEX_API_KEY` in `.env`) avoids search limits.
+- On a shared server, limit the threads (`CYBERLAB_N_JOBS=16 OMP_NUM_THREADS=16`) and start long
+  runs inside `tmux`.
+
+## 9. What still needs a person
+
+- Whether earlier work already answers a question. The search can miss key papers, so an
+  "open, worth testing" answer needs a check by hand.
+- Whether the experiment tests its own hypothesis. The reviewing model has accepted proposals
+  that did not.
+- Whether a cited paper supports the sentence it is attached to. A citation marked as
+  contradicted does not change the system's decision by itself.
+- What a negative or very high score means.
+- Whether the evidence is enough to answer at all. Do not rely on the system to abstain.
+- Every approval and release.
+
+## 10. Troubleshooting
 
 | Symptom | Fix |
 |---|---|

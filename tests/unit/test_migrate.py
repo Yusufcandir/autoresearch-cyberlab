@@ -42,3 +42,8 @@ def test_db_upgrade_stamps_existing_and_creates_new(tmp_path) -> None:
     from sqlalchemy import inspect
 
     assert "projects" in inspect(new.engine).get_table_names()
+
+
+def test_sqlite_folder_is_created_on_a_clean_clone(tmp_path: Path) -> None:
+    Database(f"sqlite:///{tmp_path / 'var' / 'cyberlab.db'}").create_all()
+    assert (tmp_path / "var" / "cyberlab.db").exists()
