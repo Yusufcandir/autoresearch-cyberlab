@@ -132,7 +132,7 @@ def test_an_interrupted_record_is_kept_not_redone(tmp_path: Path) -> None:
                                 "evaluation": []}))  # fmt: skip
     folder = tmp_path / "out" / "A1" / "D1" / "r1"
     folder.mkdir(parents=True)
-    (folder / "lab.db").touch()  # a run that was killed before writing run.json
+    (folder / "answered").touch()  # killed after the model had answered, before run.json
     got = compare.run_all(task, tmp_path / "out", "development", 1, ["A1"])
     assert got == {"A1": {"attempted": 1, "completed": 0, "tokens": 0, "calls": 0}}
     assert "interrupted" in json.loads((folder / "run.json").read_text())["error"]
@@ -234,3 +234,23 @@ def test_a_refused_search_waits_and_never_answers_without_papers(
     scholar.client.get = get
     m = compare.run_one(tmp_path / "b", approach, q, fake_gateway(scripted()), scholar)
     assert not m["completed"] and "SearchRefused" in m["error"]
+
+
+def test_a_start_stopped_before_any_answer_is_started_again(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    task = tmp_path / "tasks.json"
+    task.write_text(json.dumps({"development": [{"id": "D1", "question": "Some research question here"}],
+                                "evaluation": []}))  # fmt: skip
+    folder = tmp_path / "out" / "A1" / "D1" / "r1"
+    folder.mkdir(parents=True)
+    (folder / "claimed").touch()
+
+    def child(cmd: list[str], check: bool) -> None:
+        compare.run_one(Path(cmd[3]), cmd[4], cmd[5], llm=fake_gateway(scripted()))
+
+    monkeypatch.setattr(compare.subprocess, "run", child)
+    got = compare.run_all(task, tmp_path / "out", "development", 1, ["A1"])
+    assert got["A1"]["attempted"] == got["A1"]["completed"] == 1
+    assert (folder.parent / "stopped-r1-1" / "claimed").exists()
+    assert (folder / "answered").exists()
