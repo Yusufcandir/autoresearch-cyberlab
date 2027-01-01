@@ -53,6 +53,28 @@ def test_a_quote_must_stand_in_the_abstract() -> None:
     assert not safer.quoted("real networks", paper)
 
 
+def test_a_yes_needs_a_second_look_that_quotes_a_result() -> None:
+    result = "Random splits raise the score by twelve points."
+    papers = [{"title": t, "abstract": f"{ABSTRACT} {result}"} for t in "ABCD"]
+    compared = [_p("yes", title=t) for t in "ABC"] + [_p("no", title="D")]
+    asked: list[str] = []
+
+    class Fake:
+        question = "q"
+
+        def ask(self, task: str, system: str, prompt: str) -> Any:
+            asked.append(task)
+            return {"papers": [{"n": 1, "quote": result, "confirmed": "yes"},
+                               {"n": 2, "quote": ABSTRACT, "confirmed": "no"},
+                               {"n": 3, "quote": "not in the abstract at all", "confirmed": "yes"}]}  # fmt: skip
+
+    safer.confirm(Fake(), compared, papers)  # type: ignore[arg-type]
+    assert [c["verdict"] for c in compared] == ["yes", "partly", "partly", "no"]
+    assert compared[0]["quote"] == result
+    safer.confirm(Fake(), compared[1:], papers[1:])  # type: ignore[arg-type]
+    assert len(asked) == 1  # nothing left to confirm, so the model is not asked
+
+
 def test_finish_corrects_papers_and_drops_bad_claims() -> None:
     pool = [{"title": "A study of flow labels", "year": 2021, "doi": "10.1/right"}]
     rec = {
