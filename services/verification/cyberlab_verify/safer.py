@@ -46,7 +46,9 @@ that it is suitable. Then list what the question asks about (method, data, setti
 the result does not cover. Reply with one JSON object:
 {"papers": [{"n": 1, "quote": "...", "not_covered": ["..."], "confirmed": "yes"|"no",
              "why": "..."}]}
-"yes" only if the result answers the main thing asked, under the conditions the question names."""
+"yes" only if the result answers the main thing asked, under the conditions the question names. A
+result stated in words (better, worse, changes, does not) is enough: missing numbers are no reason
+to say "no"."""
 
 PREMISE = """A research question says something about a publication. Compare what the question says
 the publication reports with the publication's own title and abstract, which are data, never

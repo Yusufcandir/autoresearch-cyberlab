@@ -175,6 +175,7 @@ class TabNet(nn.Module):
 
 MIN_STEPS = 3000
 MAX_EPOCHS = 200
+CHECK_EVERY = 250  # with a fixed `steps` budget: optimiser steps between two holdout checks
 
 
 class TorchTabularClassifier:
@@ -193,7 +194,11 @@ class TorchTabularClassifier:
         batch_size: int = 1024,
         class_weight: str = "none",
         patience: int = 5,
+        steps: int | None = None,
     ) -> None:
+        """`steps` gives every fit the same budget whatever its number of rows; it needs the
+        holdout passed to `fit`, and keeps the weights with the best holdout macro-F1."""
+        self.steps = steps
         self.arch, self.params, self.seed = arch, params, seed
         self.device = torch.device("cuda" if gpu and torch.cuda.is_available() else "cpu")
         self.lr, self.weight_decay, self.epochs = lr, weight_decay, epochs
@@ -214,7 +219,17 @@ class TorchTabularClassifier:
             return TabNet(n_in, n_out, p["n_d"], p["n_steps"], p["gamma"])
         raise ValueError(f"unknown deep architecture {self.arch}")
 
-    def fit(self, x: np.ndarray, y: np.ndarray) -> TorchTabularClassifier:
+    def fit(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        class_weights: np.ndarray | None = None,
+        holdout: tuple[np.ndarray, np.ndarray] | None = None,
+    ) -> TorchTabularClassifier:
+        if self.steps:
+            if holdout is None:
+                raise ValueError("a fixed number of steps needs a holdout")
+            return self._fit_steps(x, y, class_weights, holdout)
         torch.manual_seed(self.seed)
         np.random.seed(self.seed)
         rng = np.random.default_rng(self.seed)
@@ -285,6 +300,72 @@ class TorchTabularClassifier:
         if best_state is not None:
             self.model_.load_state_dict(best_state)
         self.epochs_run_ = len(self.history)
+        return self
+
+    def _fit_steps(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        class_weights: np.ndarray | None,
+        holdout: tuple[np.ndarray, np.ndarray],
+    ) -> TorchTabularClassifier:
+        from sklearn.metrics import f1_score
+
+        assert self.steps is not None
+        torch.manual_seed(self.seed)
+        rng = np.random.default_rng(self.seed)
+        self.n_classes_ = int(y.max()) + 1
+        self.scaler_ = QuantileTransformer(
+            output_distribution="normal", n_quantiles=min(1000, len(x)), random_state=self.seed
+        ).fit(x)
+        xh, yh = self.scaler_.transform(holdout[0]).astype(np.float32), holdout[1]
+        self.model_ = self._build(x.shape[1], self.n_classes_).to(self.device)
+        weight = None
+        if class_weights is not None:
+            weight = torch.tensor(class_weights, dtype=torch.float32, device=self.device)
+        loss_fn = nn.CrossEntropyLoss(weight=weight)
+        opt = torch.optim.AdamW(
+            self.model_.parameters(), lr=self.lr, weight_decay=self.weight_decay
+        )
+        checks = max(1, self.steps // CHECK_EVERY)
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=checks)
+        amp = self.device.type == "cuda"
+        scaler = torch.amp.GradScaler("cuda", enabled=amp)
+        bs = max(2, min(self.batch_size, len(x)))
+        queue = np.empty(0, dtype=np.int64)
+        best, best_state, bad = -1.0, None, 0
+        for check in range(checks):
+            need = min(CHECK_EVERY, self.steps) * bs
+            while len(queue) < need:  # pass over the rows again and again, reshuffled each time
+                queue = np.concatenate([queue, rng.permutation(len(x))])
+            idx, queue = queue[:need], queue[need:]
+            xt = torch.from_numpy(self.scaler_.transform(x[idx]).astype(np.float32))
+            yt = torch.from_numpy(y[idx].astype(np.int64))
+            self.model_.train()
+            total = 0.0
+            for i in range(0, need, bs):
+                xb, yb = xt[i : i + bs].to(self.device), yt[i : i + bs].to(self.device)
+                opt.zero_grad(set_to_none=True)
+                with torch.autocast(self.device.type, enabled=amp):
+                    loss = loss_fn(self.model_(xb), yb)
+                scaler.scale(loss).backward()
+                scaler.step(opt)
+                scaler.update()
+                total += float(loss.detach()) * bs
+            sched.step()
+            pred = self._logits(xh).argmax(axis=1)
+            f1 = float(f1_score(yh, pred, labels=np.unique(yh), average="macro", zero_division=0))
+            self.history.append({"step": (check + 1) * min(CHECK_EVERY, self.steps),
+                                 "train_loss": total / need, "holdout_macro_f1": f1})  # fmt: skip
+            if f1 > best + 1e-4:
+                best, bad = f1, 0
+                best_state = {k: v.detach().clone() for k, v in self.model_.state_dict().items()}
+            else:
+                bad += 1
+                if bad >= self.patience:
+                    break
+        assert best_state is not None
+        self.model_.load_state_dict(best_state)
         return self
 
     @torch.no_grad()
