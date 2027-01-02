@@ -138,6 +138,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dataset", choices=NETFLOW, required=True)
     p.add_argument("--drop", nargs="*", default=[], help="predictors to leave out")
 
+    p = sub.add_parser("clean-study", help="cleaning study: pilot, freeze, fit, score")
+    p.add_argument("action", choices=["pilot", "freeze", "fit", "score"])
+    p.add_argument("--datasets-list", nargs="+", choices=NETFLOW, default=NETFLOW)
+    p.add_argument("--models", nargs="+", default=None, help="freeze only (default: all five)")
+    p.add_argument("--policies", nargs="+", default=None, help="freeze only (default: P1 to P8)")
+    p.add_argument("--reason", default="", help="freeze only: why the protocol is amended")
+    p.add_argument("--gpu", action="store_true")
+
     args = parser.parse_args(argv)
     out = Path(args.out)
     if args.step == "freeze":
@@ -256,6 +264,25 @@ def main(argv: list[str] | None = None) -> int:
 
         r = cleaning.run(args.dataset, _root(args), out / "cleaning", tuple(args.drop))
         return _show(r, out / "cleaning" / args.dataset)
+    if args.step == "clean-study":
+        from cyberlab_verify import cleaning_run, cleaning_score
+
+        study = out / "cleaning"
+        if args.action == "pilot":
+            r = cleaning_run.pilot(study, args.datasets_list[0], args.gpu)
+        elif args.action == "freeze":
+            r = cleaning_run.freeze(
+                study,
+                args.datasets_list,
+                args.models or list(cleaning_run.MODELS),
+                args.policies or list(cleaning_run.POLICIES),
+                args.reason,
+            )
+        elif args.action == "fit":
+            r = cleaning_run.fit(study, args.gpu, args.datasets_list)
+        else:
+            r = cleaning_score.score(study)
+        return _show(r, study)
     if args.step == "conclude":
         from cyberlab_verify import discovery_agent
 

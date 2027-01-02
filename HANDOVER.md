@@ -177,6 +177,9 @@ LLM_PROVIDER=ollama uv run cyberlab verify --out $CMP compare \
   without sampling, gives whole groups of identical rows to one part (70/10/20, five seeds), then
   applies the cleaning policies P1 to P8 to the training rows only. Nothing in the normal
   preparation (`cyberlab dataset prepare`) changes.
+- `clean-study pilot`, `freeze`, `fit` and `score` run the cleaning study on those splits, in that
+  order. `freeze` writes `protocol.json`; `fit` stops if the code's settings no longer match it.
+  Running `fit` again continues where it stopped. `score` works from the saved predictions only.
 
 ## 9. What still needs a person
 
